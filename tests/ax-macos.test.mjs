@@ -166,7 +166,8 @@ test('sensitive password fields, input values, clipped and occluded controls nev
     ],
   })
 
-  assert.equal(res.ok, true)
+  console.log('DIAG', JSON.stringify({ ok: res.ok, reason: res.reason, stats: res.stats }))
+  assert.equal(res.ok, true, JSON.stringify({ reason: res.reason, stats: res.stats }))
   assert.equal(api.activeRefs, 0)
   assert.equal(res.observation.protectedRects.length, 2)
   assert.equal(res.observation.candidates.length, 2)
