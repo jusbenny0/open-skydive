@@ -277,6 +277,42 @@ test('local commands work in English and Chinese', () => {
   assert.throws(() => planLocal('未知动作 绿色 200,450', anchors))
   assert.throws(() => planLocal('press', {}))
 })
+test('annotation words inside a new title are typed instead of marking the title', () => {
+  const anchors = { title: { x: 300, y: 350 }, star: { x: 700, y: 350 }, forest: { x: 240, y: 880 } }
+  for (const [text, title] of [
+    ['change the title to Bookmark', 'Bookmark'],
+    ['change the title to Where We Began', 'Where We Began'],
+    ['把标题改成怎么办', '怎么办'],
+    ['把标题改成「哪里都是家」', '哪里都是家'],
+    ['把标题改成 圈 12,34', '圈 12,34'],
+    ['cambia el título a Marcas', 'Marcas'],
+  ]) {
+    assert.deepEqual(
+      planLocal(text, anchors),
+      [
+        { name: 'click', x: 300, y: 350 },
+        { name: 'key', key: 'primary+a' },
+        { name: 'type', text: title },
+        { name: 'done', text: '已完成' },
+      ],
+      text,
+    )
+  }
+  for (const text of [
+    'circle the title',
+    'where is the title',
+    'show me how to change the title to Bookmark',
+    'I want the title to be highlighted',
+    '圈出标题',
+    '怎么把标题改成怎么办',
+    '标题怎么改成别的',
+    '标题在哪里',
+    '换成松林的按钮在哪里',
+    'dónde está el título',
+  ]) {
+    assert.equal(planLocal(text, anchors)[0].name, 'mark', text)
+  }
+})
 test('colored arrows keep both endpoints, quoted titles and the whole-command guard', () => {
   const anchors = { forest: { x: 200, y: 800 }, title: { x: 300, y: 200 } }
   for (const [text, color] of [

@@ -287,7 +287,10 @@ function single(text, anchors, voice) {
   }
   if (p && /^(?:拖|drag|点|单击|双击|右击|移|click|double|right|move)/i.test(s))
     throw Error('请明确给出坐标，不要添加其他条件')
-  const mark = /圈|标注|标出|指出|哪里|怎么|circle|highlight|mark|where|show me|encerrar|encierra|encerr[aá]|rodear|rodea|rode[aá]|marcar|marca|marc[aá]|resaltar|resalta|resalt[aá]|se[nñ]alar|se[nñ]ala|se[nñ]al[aá]|circular|circula|circul[aá]|d[oó]nde|mu[eé]strame|mostrame/i.test(s)
+  // Words in the new title are literal text, not a request to annotate it.
+  const rename = anchors && /标题.*?(?:改成|改为|设置为|换成|写上|叫做)|title\s+to\s+(?!be\b)|t[ií]tulo\s+(?:a|por|como)\s+/i.exec(s)
+  const request = rename ? s.slice(0, rename.index + rename[0].length) : s
+  const mark = /圈|标注|标出|指出|哪里|怎么|circle|highlight|mark|where|show me|encerrar|encierra|encerr[aá]|rodear|rodea|rode[aá]|marcar|marca|marc[aá]|resaltar|resalta|resalt[aá]|se[nñ]alar|se[nñ]ala|se[nñ]al[aá]|circular|circula|circul[aá]|d[oó]nde|mu[eé]strame|mostrame/i.test(request)
   if (mark && p) {
     return [
       {
