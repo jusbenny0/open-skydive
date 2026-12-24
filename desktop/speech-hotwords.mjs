@@ -387,7 +387,7 @@ function replaceMixedHotwords(text, mixedHotwords) {
     const suffixSyllables = SHORT_ASCII_SYLLABLES[asciiLower]
     if (suffixSyllables) {
       const cjkPhoneticRe = new RegExp(`([\\u4e00-\\u9fa5]{${cjkChars.length}})([\\u4e00-\\u9fa5])`, 'g')
-      out = out.replace(cjkPhoneticRe, (full, prefix, tailChar) => {
+      const correct = (full, prefix, tailChar) => {
         if (cjkChars.length === 1) {
           if (prefix !== cjkPart) return full
         } else {
@@ -397,7 +397,13 @@ function replaceMixedHotwords(text, mixedHotwords) {
           }
         }
         return sharesExactSyllable(cjkPinyin(tailChar), suffixSyllables) ? hw : full
-      })
+      }
+      // Try every start: a rejected match must not consume characters of the next one.
+      for (let m; (m = cjkPhoneticRe.exec(out)); ) {
+        const word = correct(...m)
+        cjkPhoneticRe.lastIndex = m.index + (word === hw ? hw.length : 1)
+        out = out.slice(0, m.index) + word + out.slice(m.index + m[0].length)
+      }
     }
   }
   return out

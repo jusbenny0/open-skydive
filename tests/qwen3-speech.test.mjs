@@ -390,6 +390,10 @@ test('applySpeechHotwords fixes CJK homophones, polyphones, mixed CJK+ASCII, and
   // Mixed CJK+ASCII product names without touching unrelated homophones (精密).
   assert.equal(applySpeechHotwords('打开京米给张志雄发消息', hw), '打开京me给张智雄发消息')
   assert.equal(applySpeechHotwords('打开京末和京ME看看', hw), '打开京me和京me看看')
+  // The correction must not depend on how many characters precede the name.
+  assert.equal(applySpeechHotwords('请打开京米', hw), '请打开京me')
+  assert.equal(applySpeechHotwords('在京米和京末里搜索', hw), '在京me和京me里搜索')
+  assert.equal(applySpeechHotwords('打开智普爱', '智谱ai'), '打开智谱ai')
   assert.equal(applySpeechHotwords('精密仪器不能误改', hw), '精密仪器不能误改')
   // ASCII casing with word boundaries (does not touch "print").
   assert.equal(applySpeechHotwords('在open skydive开turbo提个pr，不要print', hw), '在Open Skydive开Turbo提个PR，不要print')
