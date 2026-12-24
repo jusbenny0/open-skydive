@@ -56,7 +56,7 @@
 - **OpenAI：** 选择 OpenAI 可使用 `gpt-6.1-terra`。粘贴[在 OpenAI 平台创建的密钥](https://platform.openai.com/api-keys)并点 **测试连接**。在 **更多设置 → 模型连接** 中可切换 `gpt-6-luna`、`gpt-6.2-sol` 或支持 Responses 图片输入和 JSON 输出的自定义模型 ID。
 - **DeepSeek：** 使用 DeepSeek V4.1 Flash（`deepseek-flash`）。粘贴[在 DeepSeek 开放平台创建的密钥](https://platform.deepseek.com/api_keys)并点 **测试连接**。
 - **Gemini Vision。** 粘贴 Google AI Studio 密钥后点 **测试连接**，内置 `gemini-helium`（默认）、`gemini-4-hydrogen`、`gemini-4-neon` 和 `gemini-4-carbon` 预设。也可以设置 `GEMINI_API_KEY` 和可选的 `GEMINI_MODEL`。
-- **Anthropic Claude、OpenRouter 和 NVIDIA NIM。** 使用 `ANTHROPIC_API_KEY`、`OPENROUTER_API_KEY` 或 v0.6.3 中的 **NVIDIA NIM** 视觉预设。
+- **Anthropic Claude、OpenRouter 和 NVIDIA NIM。** 使用 `ANTHROPIC_API_KEY`、`OPENROUTER_API_KEY` 或 v0.6.3 中的 **NVIDIA NIM** 视觉预设。直连 Anthropic 默认使用 `claude-sonnet-4-6`。如果保存过已停用的 Sonnet 4.5，请在设置中或通过 `ANTHROPIC_MODEL` 更新模型。
 - **本机模型（Ollama / LM Studio）：**
   - **按硬件推荐本机模型。** 在更多设置中选择 Ollama 或 LM Studio。根据空闲内存、Apple 统一内存或可识别的 NVIDIA 空闲显存，以及主目录或 `OLLAMA_MODELS` 所在磁盘估算 [Qwen3-VL](https://ollama.com/library/qwen3-vl) 档位。实际存储位置、上下文和缓存会影响资源需求。可复用已安装模型，或确认 [Ollama 联网下载](https://docs.ollama.com/api/pull) 后测试合成蓝色按钮定位。取消会终止请求，缓存可能保留。不会读取真实桌面、启动服务或切换模型。通过后请检测并自行选用。
   - **手动设置。** 先在本机启动 Ollama 或 LM Studio，填入已安装的视觉模型 ID 并沿用预填本机地址，无需鉴权时密钥可留空。

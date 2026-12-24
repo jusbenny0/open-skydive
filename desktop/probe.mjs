@@ -3,7 +3,7 @@ import https from 'node:https'
 import { draftConfig, qwenDraft } from './setup.mjs'
 import { liveOptions } from './live/index.mjs'
 import { selectModel } from './config.mjs'
-import { ANTHROPIC_URL } from './anthropic.mjs'
+import { ANTHROPIC_URL, anthropicOutputOptions } from './anthropic.mjs'
 import { isDeepSeekVisionModel } from './chat-vision.mjs'
 import { probeCodex } from './codex-planner.mjs'
 import { extractGeminiText, geminiEndpoint, geminiThinkingConfig } from './gemini-vision.mjs'
@@ -181,7 +181,7 @@ async function checkConnection(config, signal, send, { openai, gemini, customCha
       ],
     }
   } else if (anthropic) {
-    body = { model, max_tokens: 16, messages: [{ role: 'user', content: prompt }] }
+    body = { model, ...anthropicOutputOptions(model, 16, 1024), messages: [{ role: 'user', content: prompt }] }
   } else if (chat) {
     body = {
       model,

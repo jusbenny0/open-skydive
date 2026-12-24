@@ -596,7 +596,7 @@ test('OpenAI Realtime explicitOpenAiKey is strictly isolated to official OpenAI 
     { ...proxy, persist: false },
     { provider: 'gemini', token: 'AIza-secret', model: 'gemini-2.5-flash', persist: false },
     { provider: 'deepseek', token: 'ds-secret', persist: false },
-    { provider: 'anthropic', token: 'sk-ant-secret', model: 'claude-sonnet-4-5', persist: false },
+    { provider: 'anthropic', token: 'sk-ant-secret', model: 'claude-sonnet-4-6', persist: false },
     { provider: 'openrouter', token: 'sk-or-secret', model: 'openai/gpt-5', persist: false },
     { provider: 'nvidia', token: 'nvapi-secret', model: 'nvidia/nemotron-3.5-super-vl-120b-a12b', persist: false },
   ]) {

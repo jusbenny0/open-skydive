@@ -1,9 +1,18 @@
 import { parseResult } from '../src/actions.mjs'
+import { DEFAULT_ANTHROPIC_MODEL } from '../src/anthropic-models.mjs'
 import { plannerInstructions, requestText } from './vision.mjs'
 import { planDeadline, requestPlan, StreamError } from './action-stream.mjs'
 
 export const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages'
-export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-4-5'
+// These models use adaptive thinking by default, drawing from the same
+// max_tokens budget as the visible answer.
+export function anthropicOutputOptions(model, maxTokens, thinkingHeadroom) {
+  const adaptiveByDefault =
+    /^claude-(?:opus|sonnet|haiku|fable|mythos)-5(?:-|$)/.test(model) || model === 'claude-mythos-preview'
+  return adaptiveByDefault
+    ? { max_tokens: maxTokens + thinkingHeadroom, output_config: { effort: 'low' } }
+    : { max_tokens: maxTokens }
+}
 
 function splitImage(image) {
   const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+=*)$/.exec(String(image || ''))
@@ -17,10 +26,13 @@ export async function planAnthropic(provider, task, image, signal, send = fetch)
   const key = provider?.anthropicKey?.trim()
   if (!key) throw Error('未配置 Anthropic API 密钥')
   const { media_type, data: imgData } = splitImage(image)
+  const model = provider.model || DEFAULT_ANTHROPIC_MODEL
+  // Only these active models accept temperature: 0 without thinking on API 2023-06-01.
+  const supportsLowTemperature = /^claude-(?:(?:sonnet|opus)-4-6|(?:haiku|opus)-4-5)(?:-\d{8})?$/.test(model)
   const body = {
-    model: provider.model || DEFAULT_ANTHROPIC_MODEL,
-    max_tokens: 1400,
-    temperature: 0,
+    model,
+    ...anthropicOutputOptions(model, 1400, 16000),
+    ...(supportsLowTemperature ? { temperature: 0 } : {}),
     system: plannerInstructions(task),
     messages: [
       {

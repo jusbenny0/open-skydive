@@ -189,13 +189,76 @@ test('Ollama and LM Studio allow keyless loopback and private IP connections', a
   )
 })
 
+test('Anthropic uses an active default model and keeps low-temperature planning for compatible models', async () => {
+  const config = loadConfig('/missing', { ANTHROPIC_API_KEY: 'sk-ant-test' })
+  for (const [provider, expectedModel] of [
+    [{ anthropicKey: 'sk-ant-test' }, 'claude-sonnet-4-6'],
+    [selectModel(config, 'anthropic'), 'claude-sonnet-4-6'],
+    [{ anthropicKey: 'sk-ant-test', model: 'claude-haiku-4-5-20251001' }, 'claude-haiku-4-5-20251001'],
+  ]) {
+    const actions = await planAnthropic(provider, { goal: 'Wait', config: {} }, IMAGE, undefined, async (_url, init) => {
+      const body = JSON.parse(init.body)
+      if (body.model === 'claude-sonnet-4-5') return new Response(null, { status: 404 })
+      assert.equal(body.model, expectedModel)
+      assert.equal(body.temperature, 0)
+      assert.equal(body.max_tokens, 1400)
+      return Response.json({
+        stop_reason: 'end_turn',
+        content: [{ type: 'text', text: '{"actions":[{"name":"wait","ms":600}]}' }],
+      })
+    })
+    assert.equal(actions[0].name, 'wait')
+  }
+})
+
+test('Anthropic omits incompatible sampling and budgets for thinking in plans and connection probes', async () => {
+  const model = 'claude-sonnet-5-6'
+  const actions = await planAnthropic(
+    { anthropicKey: 'sk-ant-test', model },
+    { goal: 'Wait', config: {} },
+    IMAGE,
+    undefined,
+    async (_url, init) => {
+      const body = JSON.parse(init.body)
+      assert.equal(body.model, model)
+      if ('temperature' in body) return new Response(null, { status: 400 })
+      const thinking = { type: 'thinking', thinking: '{"actions":[{"name":"click","x":400,"y":400}]}' }
+      if (body.max_tokens < 16000 + 1400 || body.output_config?.effort !== 'low') {
+        return Response.json({ stop_reason: 'max_tokens', content: [thinking] })
+      }
+      return Response.json({
+        stop_reason: 'end_turn',
+        content: [thinking, { type: 'text', text: '{"actions":[{"name":"wait","ms":600}]}' }],
+      })
+    },
+  )
+  assert.equal(actions[0].name, 'wait')
+
+  const probed = await probeConnection(
+    { provider: 'anthropic', model, token: 'sk-ant-test' },
+    {
+      send: async (_url, init) => {
+        const body = JSON.parse(init.body)
+        assert.equal(body.model, model)
+        assert.equal('temperature' in body, false)
+        const content = [{ type: 'thinking', thinking: 'Probe reasoning' }]
+        if (body.max_tokens >= 1024 + 16 && body.output_config?.effort === 'low') {
+          content.push({ type: 'text', text: 'OK' })
+        }
+        return Response.json({ content })
+      },
+    },
+  )
+  assert.equal(probed, 'text')
+})
+
 test('OpenRouter and native Anthropic Claude send isolated credentials and parse actions', async () => {
   const or = draftConfig({ provider: 'openrouter', model: 'anthropic/claude-sonnet-4.5', token: 'or-secret' })
   assert.equal(modelMenu(or).chat.endpoint, 'https://openrouter.ai')
   assert.equal(modelMenu(or).chat.local, false)
   assert.doesNotMatch(JSON.stringify(modelMenu(or)), /or-secret/)
 
-  const claude = draftConfig({ provider: 'anthropic', model: 'claude-sonnet-4-5', token: 'sk-ant-secret' })
+  const claude = draftConfig({ provider: 'anthropic', model: 'claude-sonnet-4-6', token: 'sk-ant-secret' })
   assert.equal(modelMenu(claude).anthropic.endpoint, 'https://api.anthropic.com')
   assert.doesNotMatch(JSON.stringify(modelMenu(claude)), /sk-ant-secret/)
 
@@ -223,11 +286,14 @@ test('OpenRouter and native Anthropic Claude send isolated credentials and parse
   assert.equal(actions[0].name, 'mark')
 
   const probed = await probeConnection(
-    { provider: 'anthropic', model: 'claude-sonnet-4-5', token: 'sk-ant-secret' },
+    { provider: 'anthropic', model: 'claude-sonnet-4-6', token: 'sk-ant-secret' },
     {
       send: async (url, init) => {
         assert.equal(String(url), ANTHROPIC_URL)
         assert.equal(init.headers['x-api-key'], 'sk-ant-secret')
+        const body = JSON.parse(init.body)
+        assert.equal(body.model, 'claude-sonnet-4-6')
+        assert.equal(body.max_tokens, 16)
         return {
           ok: true,
           body: Readable.from([Buffer.from(JSON.stringify({ content: [{ type: 'text', text: 'OK' }] }))]),
@@ -340,7 +406,7 @@ test('Chat and Anthropic vision paths forward uiControls and AX instructions in 
   // 2. Anthropic (plain JSON + SSE).
   let antBody
   const antRes = await planAnthropic(
-    { anthropicKey: 'sk-ant-test', model: 'claude-sonnet-4-5' },
+    { anthropicKey: 'sk-ant-test', model: 'claude-sonnet-4-6' },
     { goal: 'Click Save in Profile', config: { desktop: true, axTree: true, speed: 'normal' }, history: [], memory: [], rounds: 1, axContext },
     IMAGE,
     new AbortController().signal,
@@ -360,7 +426,7 @@ test('Chat and Anthropic vision paths forward uiControls and AX instructions in 
 
   const antStreamed = []
   const antSse = await planAnthropic(
-    { anthropicKey: 'sk-ant-test', model: 'claude-sonnet-4-5' },
+    { anthropicKey: 'sk-ant-test', model: 'claude-sonnet-4-6' },
     {
       goal: 'Click Save in Profile',
       config: { desktop: true, axTree: true, speed: 'fast' },
@@ -625,7 +691,7 @@ test('DeepSeek and Anthropic preserve StreamError validation messages for self-c
       name: 'Anthropic',
       run: (send) =>
         planAnthropic(
-          { anthropicKey: 'sk-ant-test', model: 'claude-sonnet-4-5' },
+          { anthropicKey: 'sk-ant-test', model: 'claude-sonnet-4-6' },
           streamTask,
           IMAGE,
           new AbortController().signal,

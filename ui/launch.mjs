@@ -2,6 +2,7 @@ import { en, lang, pick, t, connectionMessage, probeMessage } from './language.m
 import { createDesktopTrial } from './desktop-trial.mjs'
 import { createMacStart } from './mac-start.mjs'
 import { defaults } from '../src/session.mjs'
+import { DEFAULT_ANTHROPIC_MODEL } from '../src/anthropic-models.mjs'
 import { phraseMatch, testPhraseFor } from '../src/voice-test.mjs'
 import { codexEffortFor, DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from '../src/openai-models.mjs'
 import { inspectApiKey, isLoopbackUrl, providerHost, requiresProviderConfirmation } from '../src/key-detect.mjs'
@@ -37,7 +38,7 @@ const apiProviderButtons = {
 export const LAUNCH_MODELS = {
   openai: DEFAULT_OPENAI_MODEL,
   gemini: 'gemini-helium',
-  anthropic: 'claude-sonnet-4-5',
+  anthropic: DEFAULT_ANTHROPIC_MODEL,
   openrouter: 'anthropic/claude-sonnet-4.5',
   nvidia: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
 }

@@ -3725,7 +3725,7 @@ if (native) {
     const fixedModel = provider === 'deepseek' ? 'deepseek-flash' : null
     const defaultModels = {
       gemini: LAUNCH_MODELS.gemini,
-      anthropic: 'claude-sonnet-4-5',
+      anthropic: LAUNCH_MODELS.anthropic,
       openrouter: 'anthropic/claude-sonnet-4.5',
       nvidia: LAUNCH_MODELS.nvidia,
       ollama: 'qwen2.5vl',

@@ -2,7 +2,7 @@ import { resolveQwenConfig, publicQwenConfig } from './live/config.mjs'
 import { parseEnv } from 'node:util'
 import { readFileSync } from 'node:fs'
 import { DEFAULT_VALEN_MODEL, DEFAULT_VALEN_URL } from './valen-decision.mjs'
-import { DEFAULT_ANTHROPIC_MODEL } from './anthropic.mjs'
+import { DEFAULT_ANTHROPIC_MODEL } from '../src/anthropic-models.mjs'
 import { DEFAULT_GEMINI_LIVE_MODEL, GEMINI_LIVE_ORIGIN } from './live/providers/gemini.mjs'
 import {
   DEFAULT_OPENAI_REALTIME_MODEL,
