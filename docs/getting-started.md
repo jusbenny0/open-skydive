@@ -254,7 +254,7 @@ With full-display control and local Accessibility reading enabled, leave a Notes
 
 In desktop control, enable local Accessibility reading and install a local speech pack. Leave Live, Guide and dry run off. Type `/dictate on` in the command bar to register **Control + Option + V** for this session. Focus an enabled, non-secure text field fully inside the shared area, with an insertion point and no selection. Hold the chord to speak and release to insert literally. No command planner or automatic Return. Unsupported fields and changed focus or caret stop insertion.
 
-Type `/dictate open sky dive = Open Skydive` to enable dictation and remember a literal substitution in local app storage. Longer phrases take priority. Avoid secret values. Use `/dictate clear` to clear terms or `/dictate off` to unregister the shortcut. Changing session also unregisters it.
+Type `/dictate open sky dive = Open Skydive` to enable dictation and remember a literal substitution in local app storage. Latin terms match whole words only. Longer phrases take priority. Avoid secret values. Use `/dictate clear` to clear terms or `/dictate off` to unregister the shortcut. Changing session also unregisters it.
 
 ### Ask about or rewrite a text selection
 
