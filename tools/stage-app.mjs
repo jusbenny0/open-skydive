@@ -126,6 +126,7 @@ const sources = {
   ],
   src: [
     'actions.mjs',
+    'anthropic-models.mjs',
     'activity.mjs',
     'background-browser.mjs',
     'canvas-state.mjs',
