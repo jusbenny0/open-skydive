@@ -77,6 +77,33 @@ test('literal PTT bypasses command interpretation and performs one non-cascading
   field.close()
   assert.equal(field.current(), false)
 })
+test('dictionary matches word edges in Latin and mixed Chinese text', () => {
+  const words = dictionary([
+    ['ai', 'AI'],
+    ['čaj', 'tea'],
+    ['až', 'later'],
+  ])
+  assert.equal(words('said the main email about ai, ai2 and 2ai'), 'said the main email about AI, ai2 and 2ai')
+  assert.equal(words('用ai写，ài 和 žai'), '用AI写，ài 和 žai')
+  assert.equal(words('ČAJ čajový, až vážně'), 'tea čajový, later vážně')
+  assert.equal(words('a\u0301ai ai\u0301'), 'a\u0301ai ai\u0301')
+})
+
+test('dictionary preserves literal punctuation, Chinese phrases and replacement priority', () => {
+  const words = dictionary([
+    ['open', 'short'],
+    ['open sky dive', 'Open Skydive'],
+    ['sky dive now', 'overlap'],
+    ['Open Skydive', 'cascade'],
+    ['c++', 'C++'],
+    ['听写', '語音'],
+    ['用ai', '用 AI'],
+  ])
+  assert.equal(words('Open Sky Dive now; open sky diver'), 'Open Skydive now; short sky diver')
+  assert.equal(words('learn c++17; abc++'), 'learn C++17; abc++')
+  assert.equal(words('用听写写字，用ai写字'), '用語音写字，用 AI写字')
+})
+
 test('refuse switched fields, caret moves, selected ranges, secure or covered inputs', () => {
   for (const change of [
     { pid: 44 },
