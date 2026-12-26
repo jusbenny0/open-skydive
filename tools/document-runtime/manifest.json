@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "runtimeId": "open-skydive-document-runtime",
+  "runtimeVersion": "0.1.0",
+  "python": {
+    "minVersion": "3.10",
+    "maxVersion": "3.13"
+  },
+  "modules": {
+    "sheet": {
+      "entry": "desktop/documents/sheet.py",
+      "operations": ["inspect", "sort", "summarize", "fill", "highlight"],
+      "readOnlyOperations": ["inspect", "summarize"],
+      "multiOutputOperations": [],
+      "extensions": [".xlsx", ".csv"],
+      "defaultOutputExt": ".xlsx",
+      "packages": ["openpyxl", "et-xmlfile"]
+    },
+    "word": {
+      "entry": "desktop/documents/word.py",
+      "operations": ["inspect", "replace", "report"],
+      "readOnlyOperations": ["inspect"],
+      "multiOutputOperations": [],
+      "extensions": [".docx"],
+      "defaultOutputExt": ".docx",
+      "packages": ["python-docx", "lxml", "typing-extensions"]
+    },
+    "slides": {
+      "entry": "desktop/documents/slides.py",
+      "operations": ["inspect", "fill", "create", "reorder"],
+      "readOnlyOperations": ["inspect"],
+      "multiOutputOperations": [],
+      "extensions": [".pptx", ".png", ".jpg", ".jpeg", ".webp"],
+      "defaultOutputExt": ".pptx",
+      "packages": ["python-pptx", "Pillow", "lxml", "XlsxWriter", "typing-extensions"]
+    },
+    "pdf": {
+      "entry": "desktop/documents/pdf.py",
+      "operations": ["inspect", "extract", "merge", "split", "export"],
+      "readOnlyOperations": ["inspect", "extract"],
+      "multiOutputOperations": ["split"],
+      "extensions": [".pdf"],
+      "defaultOutputExt": ".pdf",
+      "packages": ["pypdf", "reportlab", "Pillow"]
+    }
+  },
+  "packages": {
+    "openpyxl": {
+      "version": "3.1.5",
+      "importName": "openpyxl",
+      "license": "MIT",
+      "source": "pypi",
+      "modules": ["sheet"]
+    },
+    "et-xmlfile": {
+      "version": "2.0.0",
+      "importName": "et_xmlfile",
+      "license": "MIT",
+      "source": "pypi",
+      "modules": ["sheet"]
+    },
+    "python-docx": {
+      "version": "1.1.2",
+      "importName": "docx",
+      "license": "MIT",
+      "source": "pypi",
+      "modules": ["word"]
+    },
+    "lxml": {
+      "version": "5.3.0",
+      "importName": "lxml",
+      "license": "BSD-3-Clause",
+      "source": "pypi",
+      "modules": ["word", "slides"]
+    },
+    "python-pptx": {
+      "version": "1.0.2",
+      "importName": "pptx",
+      "license": "MIT",
+      "source": "pypi",
+      "modules": ["slides"]
+    },
+    "XlsxWriter": {
+      "version": "3.2.0",
+      "importName": "xlsxwriter",
+      "license": "BSD-2-Clause",
+      "source": "pypi",
+      "modules": ["slides"]
+    },
+    "typing-extensions": {
+      "version": "4.12.2",
+      "importName": "typing_extensions",
+      "license": "PSF-2.0",
+      "source": "pypi",
+      "modules": ["word", "slides"]
+    },
+    "Pillow": {
+      "version": "11.1.0",
+      "importName": "PIL",
+      "license": "MIT-CMU",
+      "source": "pypi",
+      "modules": ["slides", "pdf"]
+    },
+    "pypdf": {
+      "version": "5.1.0",
+      "importName": "pypdf",
+      "license": "BSD-3-Clause",
+      "source": "pypi",
+      "modules": ["pdf"]
+    },
+    "reportlab": {
+      "version": "4.2.5",
+      "importName": "reportlab",
+      "license": "BSD-3-Clause",
+      "source": "pypi",
+      "modules": ["pdf"]
+    }
+  }
+}

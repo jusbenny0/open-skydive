@@ -1,0 +1,60 @@
+{
+  "issue78": [
+    {
+      "name": "en-filter-active-one-breath",
+      "initialGoal": "Open Filters and select Completed.",
+      "question": "Wait. What did you just click?",
+      "correctionWithContinue": "Use Active instead. Continue.",
+      "expectedRevisionIncludes": "Use Active instead"
+    },
+    {
+      "name": "zh-filter-active-one-breath",
+      "initialGoal": "打开筛选并选择已完成",
+      "question": "等一下，刚才点了什么？",
+      "correctionWithContinue": "改成进行中，继续。",
+      "expectedRevisionIncludes": "改成进行中"
+    }
+  ],
+  "quotedInert": [
+    "“继续”",
+    "\"resume\"",
+    "“改成进行中，继续。”",
+    "“停下”",
+    "「停止」",
+    "The screen says \"Use Active instead. Continue.\"",
+    "The message reads \"Please resume.\"",
+    "屏幕写着“停下”",
+    "按钮上写着继续",
+    "Use \"Active instead. Continue.",
+    "改成“进行中，继续。"
+  ],
+  "oneBreathValid": [
+    ["Use Active instead. Continue.", "Use Active instead"],
+    ["改成进行中，继续。", "改成进行中"],
+    ["不对，改成进行中，继续执行", "改成进行中"],
+    ["Switch that to \"In Progress\". Please resume!", "Switch that to \"In Progress\""],
+    ["换为“进行中”，请继续。", "换为“进行中”"],
+    ["改口：选择进行中，接着做", "选择进行中"],
+    ["把筛选改成进行中，然后继续", "把筛选改成进行中"]
+  ],
+  "oneBreathRejected": [
+    "Use Active instead. Continue?",
+    "Use Active instead? Continue.",
+    "改成进行中？继续。",
+    "改成进行中，继续吗？",
+    "Use that instead. Continue.",
+    "Use Active instead. Do not continue.",
+    "Use Active instead. Continue. Stop.",
+    "Use Active and send instead. Continue.",
+    "Use Continue instead. Continue.",
+    "Use Cancel instead. Continue.",
+    "Use something else instead. Continue.",
+    "改成随便，继续。",
+    "改成那个，继续",
+    "改成删除，继续",
+    "改成进行中，先别继续",
+    "点击继续，继续",
+    "“改成进行中，继续。”",
+    "改成“进行中，继续。"
+  ]
+}

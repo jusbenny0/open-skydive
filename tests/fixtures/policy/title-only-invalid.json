@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "platform": "darwin",
+      "mode": "exclude",
+      "displayName": "My Bank Window",
+      "windowTitle": "*Bank*"
+    }
+  ]
+}

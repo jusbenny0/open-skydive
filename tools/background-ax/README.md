@@ -23,4 +23,26 @@ All three AX calls in each run returned success. During `activate`, the foregrou
 
 `stop` cancels a queued local request before dispatch. In `unknown`, the child withholds the verification response. The test requires the 400 ms verification timer to expire and the caller to record an uncertain outcome. A separate audit then reads the counter without changing that decision.
 
-These results cover one AppKit button and app-local input. They do not establish hardware keyboard routing, isolation for other apps, or production Stop behavior. Pointer motion between samples can go undetected.
+## Expanded scenarios (`toggle`, `duplicate`, `window-replaced`)
+
+In addition to the original four `AXPress` button cases (`cooperative`, `activate`, `stop`, `unknown`), the probe now covers:
+
+- `toggle`: cooperative `AXCheckBox` toggled via `AXPress` and verified independently via `AXValue` read-back (`0 -> 1`).
+- `duplicate`: two identically titled checkboxes without unique disambiguation; preflight fails closed before dispatch (`outcome=failed`, `reason=ambiguous-control`, `attempts=0`, `isolation=preserved`).
+- `window-replaced`: target closes its pinned window and opens an identically titled replacement (`CGWindowID` changes) before dispatch; preflight fails closed (`outcome=failed`, `reason=window-replaced`, `attempts=0`, `isolation=preserved`).
+
+### Expanded local device report
+
+macOS 26.7.3 (25G342), arm64. Base `0eb0ffd`.
+
+| Case | Dispatched | Attempts | Counter delta | Outcome | Isolation | Reason | Foreground text | Target text | Pointer moved |
+| --- | --- | ---: | ---: | --- | --- | --- | --- | --- | --- |
+| cooperative | true | 1 | +1 | verified | preserved | effect-observed | abc | empty | no |
+| toggle | true | 1 | +1 | verified | preserved | effect-observed | abc | empty | no |
+| activate | true | 1 | +1 | verified | lost | effect-observed | ac | empty | no |
+| stop | false | 0 | 0 | stopped | preserved | stopped-before-dispatch | ac | empty | no |
+| unknown | true | 1 | +1 | unknown | preserved | verification-timeout | abc | empty | no |
+| duplicate | false | 0 | 0 | failed | preserved | ambiguous-control | ac | empty | no |
+| window-replaced | false | 0 | 0 | failed | preserved | window-replaced | ac | empty | no |
+
+These results cover AppKit button and checkbox controls with process-local AppKit input. They do not establish hardware keyboard routing, isolation for arbitrary third-party apps, or production Stop behavior. Pointer motion between 10 ms samples can go undetected.

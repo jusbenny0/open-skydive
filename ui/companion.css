@@ -1,0 +1,437 @@
+/* Scoped styles for Open Skydive original companion & standalone state preview. */
+
+.sd-companion {
+  --sd-size: 56px;
+  --sd-surface: #ffffff;
+  --sd-border: #d6e0f0;
+  --sd-accent: #205de8;
+  --sd-text: #172234;
+  --sd-badge: #e8f0ff;
+  --sd-shadow: 0 8px 24px #1024461f, 0 2px 6px #10244612;
+  --sd-ring: #205de8;
+
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px;
+  border-radius: 999px;
+  background: var(--sd-surface);
+  border: 1.5px solid var(--sd-border);
+  color: var(--sd-text);
+  box-shadow: var(--sd-shadow);
+  user-select: none;
+  box-sizing: border-box;
+  font:
+    500 12px/1.3 'Segoe UI Variable', 'Segoe UI', system-ui, 'Noto Sans CJK SC', sans-serif;
+  transition:
+    transform 0.16s ease-out,
+    opacity 0.16s ease-out,
+    border-color 0.16s ease-out,
+    background-color 0.16s ease-out;
+}
+
+.sd-companion[data-positioned='fixed'] {
+  position: fixed;
+  z-index: 40;
+}
+
+.sd-companion[hidden],
+.sd-companion [hidden],
+.sd-companion-preview[hidden],
+.sd-companion-preview [hidden] {
+  display: none !important;
+}
+
+.sd-companion[data-theme='dark'] {
+  --sd-surface: #162033;
+  --sd-border: #2b3d5c;
+  --sd-accent: #66b9eb;
+  --sd-text: #eef4ff;
+  --sd-badge: #223452;
+  --sd-shadow: 0 10px 28px #02081475, 0 2px 8px #02081450;
+}
+
+.sd-companion[data-click-through='true'] {
+  pointer-events: none;
+}
+
+.sd-companion[data-click-through='true'] * {
+  pointer-events: none;
+}
+
+.sd-companion[data-compact='true'] {
+  padding: 3px;
+  opacity: 0.76;
+  gap: 0;
+  box-shadow: 0 3px 10px #10244624;
+}
+
+.sd-companion[data-compact='true'] .sd-companion-label,
+.sd-companion[data-compact='true'] .sd-companion-close {
+  display: none;
+}
+
+.sd-companion[data-state='listening'] {
+  --sd-ring: #1978e5;
+}
+.sd-companion[data-state='thinking'] {
+  --sd-ring: #4f5ee8;
+}
+.sd-companion[data-state='acting'] {
+  --sd-ring: #ff5431;
+}
+.sd-companion[data-state='waiting'] {
+  --sd-ring: #d9820b;
+}
+.sd-companion[data-state='success'] {
+  --sd-ring: #158f63;
+}
+.sd-companion[data-state='error'] {
+  --sd-ring: #d93838;
+}
+.sd-companion[data-state='sleeping'] {
+  --sd-ring: #6d7f9c;
+  opacity: 0.78;
+}
+
+.sd-companion-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--sd-size);
+  height: var(--sd-size);
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  flex: none;
+}
+
+.sd-companion-trigger:focus-visible {
+  outline: 2px solid var(--sd-accent);
+  outline-offset: 2px;
+}
+
+.sd-companion-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.sd-companion-dot {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: max(8px, calc(var(--sd-size) * 0.2));
+  height: max(8px, calc(var(--sd-size) * 0.2));
+  border-radius: 50%;
+  background: var(--sd-ring);
+  border: 2px solid var(--sd-surface);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.sd-companion-label {
+  padding-right: 6px;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--sd-text);
+}
+
+.sd-companion-close {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: none;
+  background: var(--sd-badge);
+  color: var(--sd-text);
+  font: 600 12px/1 system-ui, sans-serif;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-right: 2px;
+  padding: 0;
+}
+
+.sd-companion-close:hover {
+  background: var(--sd-accent);
+  color: #ffffff;
+}
+
+/* Active-state motion ONLY while data-motion="active".
+   Idle, sleeping, staticMode, reducedMotion, and disabled NEVER run animations. */
+.sd-companion[data-motion='active'][data-state='listening'] .sd-companion-dot {
+  animation: sd-companion-pulse 1.5s ease-in-out infinite;
+}
+
+.sd-companion[data-motion='active'][data-state='thinking'] .sd-companion-art {
+  animation: sd-companion-tilt 1.8s ease-in-out infinite;
+}
+
+.sd-companion[data-motion='active'][data-state='acting'] .sd-companion-art {
+  animation: sd-companion-glide 0.9s ease-in-out infinite;
+}
+
+.sd-companion[data-motion='active'][data-state='waiting'] .sd-companion-dot {
+  animation: sd-companion-beacon 1.6s ease-in-out infinite;
+}
+
+.sd-companion[data-motion='off'] *,
+.sd-companion[data-static='true'] *,
+.sd-companion[data-reduced-motion='true'] *,
+.sd-companion[data-state='idle'] *,
+.sd-companion[data-state='sleeping'] * {
+  animation: none !important;
+}
+
+.sd-companion[data-reduced-motion='true'],
+.sd-companion[data-reduced-motion='true'] *,
+.sd-companion[data-static='true'],
+.sd-companion[data-static='true'] * {
+  transition: none !important;
+}
+
+@keyframes sd-companion-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 0.72;
+  }
+}
+
+@keyframes sd-companion-tilt {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-2px) rotate(-4deg);
+  }
+}
+
+@keyframes sd-companion-glide {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+  }
+  50% {
+    transform: translateX(2px) rotate(4deg);
+  }
+}
+
+@keyframes sd-companion-beacon {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-companion,
+  .sd-companion * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Standalone / settings preview panel */
+.sd-companion-preview {
+  --sd-p-bg: #f6f8fc;
+  --sd-p-card: #ffffff;
+  --sd-p-border: #dce4f0;
+  --sd-p-text: #172234;
+  --sd-p-muted: #5a677d;
+  --sd-p-accent: #205de8;
+
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--sd-p-bg);
+  border: 1px solid var(--sd-p-border);
+  color: var(--sd-p-text);
+  font:
+    400 13px/1.45 'Segoe UI Variable', 'Segoe UI', system-ui, 'Noto Sans CJK SC', sans-serif;
+  max-width: 720px;
+  box-sizing: border-box;
+}
+
+.sd-companion-preview[data-theme='dark'] {
+  --sd-p-bg: #0f1726;
+  --sd-p-card: #162033;
+  --sd-p-border: #2a3b58;
+  --sd-p-text: #eef4ff;
+  --sd-p-muted: #9eb0cc;
+  --sd-p-accent: #66b9eb;
+}
+
+.sd-companion-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sd-companion-preview-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.sd-companion-preview-stage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--sd-p-card);
+  border: 1px solid var(--sd-p-border);
+  min-height: 112px;
+  flex-wrap: wrap;
+}
+
+.sd-companion-preview-meta {
+  display: grid;
+  gap: 4px;
+  color: var(--sd-p-muted);
+  font-size: 12px;
+}
+
+.sd-companion-preview-meta strong {
+  color: var(--sd-p-text);
+  font-size: 13px;
+}
+
+.sd-companion-state-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.sd-companion-state-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--sd-p-border);
+  background: var(--sd-p-card);
+  color: var(--sd-p-text);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.sd-companion-state-btn[aria-pressed='true'] {
+  border-color: var(--sd-p-accent);
+  box-shadow: 0 0 0 2px #205de824;
+  font-weight: 600;
+}
+
+.sd-companion-state-btn img {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  object-fit: contain;
+  border-radius: 50%;
+}
+
+.sd-companion-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--sd-p-card);
+  border: 1px solid var(--sd-p-border);
+}
+
+.sd-companion-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.sd-companion-controls select {
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--sd-p-border);
+  background: var(--sd-p-bg);
+  color: var(--sd-p-text);
+  font: inherit;
+}
+
+.sd-companion-skin-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sd-companion-btn {
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--sd-p-border);
+  background: var(--sd-p-card);
+  color: var(--sd-p-text);
+  cursor: pointer;
+  font: 500 12px/1.3 inherit;
+}
+
+.sd-companion-btn.primary {
+  background: var(--sd-p-accent);
+  border-color: var(--sd-p-accent);
+  color: #ffffff;
+}
+
+.sd-companion-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #e8f0ff;
+  color: #13316b;
+  font-size: 12px;
+}
+
+.sd-companion-preview[data-theme='dark'] .sd-companion-banner {
+  background: #1d3154;
+  color: #d6e6ff;
+}
+
+.sd-companion-error {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff0f0;
+  border: 1px solid #f4b6b6;
+  color: #9e1c1c;
+  font-size: 12px;
+}
+
+.sd-companion-preview[data-theme='dark'] .sd-companion-error {
+  background: #3a1a20;
+  border-color: #7d3640;
+  color: #ffc5c5;
+}

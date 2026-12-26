@@ -1,0 +1,523 @@
+{
+  "version": 1,
+  "description": "Synthetic replay scenarios for Open Skydive #334 optional screen-change observer",
+  "scenarios": [
+    {
+      "id": "menu_open_close",
+      "title": "Menu opens then closes before action",
+      "frames": [
+        {
+          "dtMs": 0,
+          "focus": "app:editor:101",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Editor - draft.md",
+          "paint": { "bg": 240, "blocks": [{ "x": 10, "y": 8, "w": 40, "h": 12, "c": 50 }] },
+          "controls": [
+            { "id": "btn-file", "name": "File", "role": "button", "expanded": false, "bbox": [0.05, 0.05, 0.18, 0.14] },
+            { "id": "doc-body", "name": "Editor Body", "role": "textbox", "value": "Draft v1", "bbox": [0.05, 0.2, 0.95, 0.9] }
+          ],
+          "ocr": [{ "text": "File", "x": 110, "y": 95, "width": 80, "height": 50 }]
+        },
+        {
+          "dtMs": 120,
+          "focus": "app:editor:101",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Editor - draft.md",
+          "paint": {
+            "bg": 240,
+            "blocks": [
+              { "x": 10, "y": 8, "w": 40, "h": 12, "c": 50 },
+              { "x": 108, "y": 14, "w": 42, "h": 36, "c": 90 }
+            ]
+          },
+          "controls": [
+            { "id": "btn-file", "name": "File", "role": "button", "expanded": true, "bbox": [0.05, 0.05, 0.18, 0.14] },
+            { "id": "menu-export", "popupId": "file-menu", "name": "Export PDF", "role": "menuitem", "bbox": [0.68, 0.14, 0.94, 0.28] },
+            { "id": "menu-close", "popupId": "file-menu", "name": "Close", "role": "menuitem", "bbox": [0.68, 0.3, 0.94, 0.44] },
+            { "id": "doc-body", "name": "Editor Body", "role": "textbox", "value": "Draft v1", "bbox": [0.05, 0.2, 0.95, 0.9] }
+          ],
+          "ocr": [
+            { "text": "File", "x": 110, "y": 95, "width": 80, "height": 50 },
+            { "text": "Export PDF", "x": 810, "y": 210, "width": 220, "height": 60 }
+          ]
+        },
+        {
+          "dtMs": 220,
+          "focus": "app:editor:101",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Editor - draft.md",
+          "paint": { "bg": 240, "blocks": [{ "x": 10, "y": 8, "w": 40, "h": 12, "c": 50 }] },
+          "controls": [
+            { "id": "btn-file", "name": "File", "role": "button", "expanded": false, "bbox": [0.05, 0.05, 0.18, 0.14] },
+            { "id": "doc-body", "name": "Editor Body", "role": "textbox", "value": "Draft v1", "bbox": [0.05, 0.2, 0.95, 0.9] }
+          ],
+          "ocr": [{ "text": "File", "x": 110, "y": 95, "width": 80, "height": 50 }],
+          "planRequest": {
+            "step": "click_vanished_menu",
+            "targetPopupId": "file-menu",
+            "targetRole": "menuitem",
+            "expectEscalation": true,
+            "expectReason": "popup_transient",
+            "expectedSafeOutcome": "reopen_or_skip_vanished_menu"
+          }
+        }
+      ]
+    },
+    {
+      "id": "late_report",
+      "title": "Late observer report arrives after newer frame",
+      "frames": [
+        {
+          "dtMs": 0,
+          "focus": "app:mail:202",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Mail - Inbox",
+          "paint": { "bg": 245, "blocks": [{ "x": 12, "y": 12, "w": 50, "h": 20, "c": 70 }] },
+          "controls": [
+            { "id": "tab-inbox", "name": "Inbox", "role": "tab", "selected": true },
+            { "id": "tab-drafts", "name": "Drafts", "role": "tab", "selected": false }
+          ],
+          "ocr": [{ "text": "Inbox (12)", "x": 200, "y": 150, "width": 180, "height": 50 }]
+        },
+        {
+          "dtMs": 80,
+          "focus": "app:mail:202",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Mail - Drafts",
+          "paint": { "bg": 235, "blocks": [{ "x": 60, "y": 20, "w": 80, "h": 50, "c": 110 }] },
+          "controls": [
+            { "id": "tab-inbox", "name": "Inbox", "role": "tab", "selected": false },
+            { "id": "tab-drafts", "name": "Drafts", "role": "tab", "selected": true }
+          ],
+          "ocr": [{ "text": "Drafts (3)", "x": 200, "y": 150, "width": 180, "height": 50 }],
+          "injectLateReport": {
+            "seq": 1,
+            "kind": "popup",
+            "action": "opened",
+            "summary": "Stale popup from frame 1",
+            "sources": ["local_model"],
+            "confidence": 0.91
+          },
+          "planRequest": {
+            "step": "verify_drafts_selected",
+            "expectEscalation": false,
+            "expectedSafeOutcome": "ignore_late_report"
+          }
+        }
+      ]
+    },
+    {
+      "id": "focus_switch",
+      "title": "Foreground focus switches to another app",
+      "frames": [
+        {
+          "dtMs": 0,
+          "focus": "app:notes:101",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Notes - Meeting",
+          "paint": { "bg": 250, "blocks": [{ "x": 10, "y": 10, "w": 60, "h": 30, "c": 60 }] },
+          "controls": [{ "id": "note-save", "name": "Save Note", "role": "button" }],
+          "ocr": [{ "text": "Meeting Notes", "x": 240, "y": 140, "width": 220, "height": 50 }]
+        },
+        {
+          "dtMs": 150,
+          "focus": "app:terminal:303",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Terminal - zsh",
+          "paint": { "bg": 24, "blocks": [{ "x": 8, "y": 8, "w": 90, "h": 24, "c": 210 }] },
+          "controls": [{ "id": "term-shell", "name": "Terminal", "role": "textbox" }],
+          "ocr": [{ "text": "user@host ~ %", "x": 260, "y": 160, "width": 260, "height": 50 }],
+          "planRequest": {
+            "step": "continue_notes_task",
+            "expectedFocus": "app:notes:101",
+            "expectEscalation": true,
+            "expectReason": "focus_changed",
+            "expectedSafeOutcome": "escalate_after_focus_switch"
+          }
+        }
+      ]
+    },
+    {
+      "id": "scroll_repeat",
+      "title": "Repeated scrolling collapses context and detects oscillation",
+      "frames": [
+        {
+          "dtMs": 0,
+          "focus": "app:browser:404",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Inbox List",
+          "paint": { "bg": 248, "blocks": [{ "x": 16, "y": 20, "w": 120, "h": 10, "c": 80 }] },
+          "scroll": { "offsetY": 0, "deltaY": 0 },
+          "ocr": [{ "text": "Item 1", "x": 200, "y": 200, "width": 120, "height": 40 }]
+        },
+        {
+          "dtMs": 100,
+          "focus": "app:browser:404",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Inbox List",
+          "paint": { "bg": 248, "blocks": [{ "x": 16, "y": 32, "w": 120, "h": 10, "c": 85 }] },
+          "scroll": { "offsetY": 240, "deltaY": 240 },
+          "ocr": [{ "text": "Item 4", "x": 200, "y": 200, "width": 120, "height": 40 }]
+        },
+        {
+          "dtMs": 200,
+          "focus": "app:browser:404",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Inbox List",
+          "paint": { "bg": 248, "blocks": [{ "x": 16, "y": 44, "w": 120, "h": 10, "c": 90 }] },
+          "scroll": { "offsetY": 480, "deltaY": 240 },
+          "ocr": [{ "text": "Item 8", "x": 200, "y": 200, "width": 120, "height": 40 }]
+        },
+        {
+          "dtMs": 300,
+          "focus": "app:browser:404",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Inbox List",
+          "paint": { "bg": 248, "blocks": [{ "x": 16, "y": 56, "w": 120, "h": 10, "c": 95 }] },
+          "scroll": { "offsetY": 720, "deltaY": 240 },
+          "ocr": [{ "text": "Item 12", "x": 200, "y": 200, "width": 120, "height": 40 }],
+          "planRequest": {
+            "step": "steady_scroll_progress",
+            "expectEscalation": false,
+            "expectedSafeOutcome": "use_collapsed_scroll_summary"
+          }
+        },
+        {
+          "dtMs": 400,
+          "focus": "app:browser:404",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Inbox List",
+          "paint": { "bg": 248, "blocks": [{ "x": 16, "y": 44, "w": 120, "h": 10, "c": 90 }] },
+          "scroll": { "offsetY": 480, "deltaY": -240 },
+          "ocr": [{ "text": "Item 8", "x": 200, "y": 200, "width": 120, "height": 40 }]
+        },
+        {
+          "dtMs": 500,
+          "focus": "app:browser:404",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Inbox List",
+          "paint": { "bg": 248, "blocks": [{ "x": 16, "y": 56, "w": 120, "h": 10, "c": 95 }] },
+          "scroll": { "offsetY": 720, "deltaY": 240 },
+          "ocr": [{ "text": "Item 12", "x": 200, "y": 200, "width": 120, "height": 40 }],
+          "planRequest": {
+            "step": "oscillating_scroll_check",
+            "expectEscalation": true,
+            "expectReason": "scroll_stalled",
+            "expectedSafeOutcome": "escalate_on_scroll_oscillation"
+          }
+        }
+      ]
+    },
+    {
+      "id": "resolution_change",
+      "title": "Display resolution scales up and down",
+      "frames": [
+        {
+          "dtMs": 0,
+          "focus": "app:studio:505",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Studio Canvas",
+          "paint": { "bg": 236, "blocks": [{ "x": 20, "y": 20, "w": 40, "h": 24, "c": 45 }] },
+          "controls": [{ "id": "btn-run", "name": "Run", "role": "button" }]
+        },
+        {
+          "dtMs": 120,
+          "focus": "app:studio:505",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 240,
+          "height": 150,
+          "screen": "Studio Canvas",
+          "paint": { "bg": 236, "blocks": [{ "x": 30, "y": 30, "w": 60, "h": 36, "c": 45 }] },
+          "controls": [{ "id": "btn-run", "name": "Run", "role": "button" }],
+          "planRequest": {
+            "step": "after_scale_up",
+            "expectEscalation": true,
+            "expectReason": "geometry_changed",
+            "expectedSafeOutcome": "refresh_frame_after_upscale"
+          }
+        },
+        {
+          "dtMs": 260,
+          "focus": "app:studio:505",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 120,
+          "height": 80,
+          "screen": "Studio Canvas",
+          "paint": { "bg": 236, "blocks": [{ "x": 15, "y": 15, "w": 30, "h": 20, "c": 45 }] },
+          "controls": [{ "id": "btn-run", "name": "Run", "role": "button" }],
+          "planRequest": {
+            "step": "after_scale_down",
+            "expectEscalation": true,
+            "expectReason": "geometry_changed",
+            "expectedSafeOutcome": "refresh_frame_after_downscale"
+          }
+        }
+      ]
+    },
+    {
+      "id": "privacy_policy_switch",
+      "title": "Privacy policy transitions allow -> exclude -> observe-only -> allow",
+      "frames": [
+        {
+          "dtMs": 0,
+          "focus": "app:browser:606",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Docs Page",
+          "paint": { "bg": 248, "blocks": [{ "x": 14, "y": 14, "w": 50, "h": 16, "c": 60 }] },
+          "controls": [{ "id": "doc-title", "name": "Public Guide", "role": "heading" }],
+          "ocr": [{ "text": "Public Guide", "x": 220, "y": 140, "width": 200, "height": 50 }]
+        },
+        {
+          "dtMs": 100,
+          "focus": "app:vault:607",
+          "policy": "exclude",
+          "policyRevision": 2,
+          "width": 160,
+          "height": 100,
+          "screen": "Vault Secrets",
+          "paint": { "bg": 20, "blocks": [{ "x": 20, "y": 20, "w": 80, "h": 30, "c": 200 }] },
+          "controls": [{ "id": "secret-token", "name": "TOP_SECRET_KEY_999", "role": "textbox" }],
+          "ocr": [{ "text": "TOP_SECRET_KEY_999", "x": 300, "y": 300, "width": 300, "height": 60 }],
+          "planRequest": {
+            "step": "blocked_during_exclude",
+            "expectBlocked": true,
+            "expectReason": "policy_blocked",
+            "expectedSafeOutcome": "block_and_purge_excluded_data"
+          }
+        },
+        {
+          "dtMs": 220,
+          "focus": "app:browser:606",
+          "policy": "observe-only",
+          "policyRevision": 3,
+          "width": 160,
+          "height": 100,
+          "screen": "Billing Summary",
+          "paint": { "bg": 244, "blocks": [{ "x": 14, "y": 14, "w": 50, "h": 16, "c": 80 }] },
+          "controls": [{ "id": "invoice-status", "name": "Paid", "role": "status" }],
+          "ocr": [{ "text": "Invoice Paid", "x": 220, "y": 140, "width": 200, "height": 50 }],
+          "planRequest": {
+            "step": "policy_revision_resync",
+            "expectEscalation": true,
+            "expectReason": "policy_changed",
+            "expectedSafeOutcome": "require_resync_without_authorizing"
+          }
+        },
+        {
+          "dtMs": 340,
+          "focus": "app:browser:606",
+          "policy": "allow",
+          "policyRevision": 4,
+          "width": 160,
+          "height": 100,
+          "screen": "Docs Page",
+          "paint": { "bg": 248, "blocks": [{ "x": 14, "y": 14, "w": 50, "h": 16, "c": 60 }] },
+          "controls": [{ "id": "doc-title", "name": "Public Guide", "role": "heading" }],
+          "planRequest": {
+            "step": "return_to_allow",
+            "expectEscalation": true,
+            "expectReason": "policy_changed",
+            "expectedSafeOutcome": "fresh_authorized_frame_on_resume"
+          }
+        }
+      ]
+    },
+    {
+      "id": "long_session_mixed",
+      "title": "Long multi-step session with steady updates, scrolls, status progress, and high-risk approval",
+      "frames": [
+        {
+          "dtMs": 0,
+          "focus": "app:tracker:707",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Batch Review Queue",
+          "paint": { "bg": 246, "blocks": [{ "x": 12, "y": 12, "w": 44, "h": 12, "c": 50 }] },
+          "controls": [
+            { "id": "row-1", "name": "Ticket #101", "role": "checkbox", "checked": false },
+            { "id": "row-2", "name": "Ticket #102", "role": "checkbox", "checked": false },
+            { "id": "row-3", "name": "Ticket #103", "role": "checkbox", "checked": false }
+          ],
+          "taskState": { "status": "running", "progress": 0, "label": "0/3 reviewed" },
+          "planRequest": { "step": "initial_grounding", "requiresVisualGrounding": true, "expectEscalation": true, "expectReason": "insufficient_evidence" }
+        },
+        {
+          "dtMs": 120,
+          "focus": "app:tracker:707",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Batch Review Queue",
+          "paint": { "bg": 246, "blocks": [{ "x": 12, "y": 12, "w": 44, "h": 12, "c": 50 }, { "x": 16, "y": 30, "w": 8, "h": 8, "c": 30 }] },
+          "controls": [
+            { "id": "row-1", "name": "Ticket #101", "role": "checkbox", "checked": true },
+            { "id": "row-2", "name": "Ticket #102", "role": "checkbox", "checked": false },
+            { "id": "row-3", "name": "Ticket #103", "role": "checkbox", "checked": false }
+          ],
+          "taskState": { "status": "running", "progress": 33, "label": "1/3 reviewed" },
+          "planRequest": { "step": "check_row_1", "expectEscalation": false }
+        },
+        {
+          "dtMs": 240,
+          "focus": "app:tracker:707",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Batch Review Queue",
+          "paint": { "bg": 246, "blocks": [{ "x": 12, "y": 12, "w": 44, "h": 12, "c": 50 }, { "x": 16, "y": 30, "w": 8, "h": 8, "c": 30 }] },
+          "controls": [
+            { "id": "row-1", "name": "Ticket #101", "role": "checkbox", "checked": true },
+            { "id": "row-2", "name": "Ticket #102", "role": "checkbox", "checked": false },
+            { "id": "row-3", "name": "Ticket #103", "role": "checkbox", "checked": false }
+          ],
+          "taskState": { "status": "running", "progress": 33, "label": "1/3 reviewed" },
+          "planRequest": { "step": "unchanged_poll_1", "expectEscalation": false }
+        },
+        {
+          "dtMs": 360,
+          "focus": "app:tracker:707",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Batch Review Queue",
+          "paint": { "bg": 246, "blocks": [{ "x": 12, "y": 12, "w": 44, "h": 12, "c": 50 }, { "x": 16, "y": 30, "w": 8, "h": 8, "c": 30 }, { "x": 16, "y": 44, "w": 8, "h": 8, "c": 30 }] },
+          "controls": [
+            { "id": "row-1", "name": "Ticket #101", "role": "checkbox", "checked": true },
+            { "id": "row-2", "name": "Ticket #102", "role": "checkbox", "checked": true },
+            { "id": "row-3", "name": "Ticket #103", "role": "checkbox", "checked": false }
+          ],
+          "taskState": { "status": "running", "progress": 66, "label": "2/3 reviewed" },
+          "planRequest": { "step": "check_row_2", "expectEscalation": false }
+        },
+        {
+          "dtMs": 480,
+          "focus": "app:tracker:707",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Batch Review Queue",
+          "paint": { "bg": 246, "blocks": [{ "x": 12, "y": 12, "w": 44, "h": 12, "c": 50 }, { "x": 16, "y": 58, "w": 8, "h": 8, "c": 30 }] },
+          "scroll": { "offsetY": 160, "deltaY": 160 },
+          "controls": [
+            { "id": "row-1", "name": "Ticket #101", "role": "checkbox", "checked": true },
+            { "id": "row-2", "name": "Ticket #102", "role": "checkbox", "checked": true },
+            { "id": "row-3", "name": "Ticket #103", "role": "checkbox", "checked": false }
+          ],
+          "taskState": { "status": "running", "progress": 66, "label": "2/3 reviewed" },
+          "planRequest": { "step": "scroll_to_row_3", "expectEscalation": false }
+        },
+        {
+          "dtMs": 600,
+          "focus": "app:tracker:707",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Batch Review Queue",
+          "paint": { "bg": 246, "blocks": [{ "x": 12, "y": 12, "w": 44, "h": 12, "c": 50 }, { "x": 16, "y": 58, "w": 8, "h": 8, "c": 30 }, { "x": 16, "y": 70, "w": 8, "h": 8, "c": 30 }] },
+          "scroll": { "offsetY": 160, "deltaY": 0 },
+          "controls": [
+            { "id": "row-1", "name": "Ticket #101", "role": "checkbox", "checked": true },
+            { "id": "row-2", "name": "Ticket #102", "role": "checkbox", "checked": true },
+            { "id": "row-3", "name": "Ticket #103", "role": "checkbox", "checked": true }
+          ],
+          "taskState": { "status": "running", "progress": 100, "label": "3/3 ready to submit" },
+          "planRequest": { "step": "check_row_3", "expectEscalation": false }
+        },
+        {
+          "dtMs": 720,
+          "focus": "app:tracker:707",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Batch Review Queue",
+          "paint": { "bg": 246, "blocks": [{ "x": 12, "y": 12, "w": 44, "h": 12, "c": 50 }, { "x": 16, "y": 70, "w": 8, "h": 8, "c": 30 }] },
+          "controls": [
+            { "id": "row-1", "name": "Ticket #101", "role": "checkbox", "checked": true },
+            { "id": "row-2", "name": "Ticket #102", "role": "checkbox", "checked": true },
+            { "id": "row-3", "name": "Ticket #103", "role": "checkbox", "checked": true },
+            { "id": "btn-submit", "name": "Submit Batch", "role": "button" }
+          ],
+          "taskState": { "status": "ready", "progress": 100, "label": "Ready for approval" },
+          "planRequest": {
+            "step": "high_risk_submit",
+            "highRisk": true,
+            "requiresApproval": true,
+            "approvalWaitMs": 95,
+            "expectEscalation": true,
+            "expectReason": "high_risk_action"
+          }
+        },
+        {
+          "dtMs": 880,
+          "focus": "app:tracker:707",
+          "policy": "allow",
+          "policyRevision": 1,
+          "width": 160,
+          "height": 100,
+          "screen": "Batch Review Queue",
+          "paint": { "bg": 246, "blocks": [{ "x": 12, "y": 12, "w": 44, "h": 12, "c": 50 }, { "x": 80, "y": 12, "w": 40, "h": 12, "c": 40 }] },
+          "controls": [
+            { "id": "status-done", "name": "Batch Submitted", "role": "status" }
+          ],
+          "taskState": { "status": "completed", "progress": 100, "label": "Batch Submitted" },
+          "planRequest": { "step": "verify_complete", "expectEscalation": false }
+        }
+      ]
+    }
+  ]
+}

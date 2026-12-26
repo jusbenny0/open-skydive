@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 通过 Koffi 调用 Win32 输入和窗口 API。
+ * [OUTPUT]: 提供 Windows 桌面输入、窗口标识与焦点采样。
+ * [POS]: 向 Control 区分空前台和无法识别的窗口。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
 import { createRequire } from 'node:module'
 import { delay, keys } from '../src/actions.mjs'
 import { projectWindowBounds } from '../src/viewport.mjs'
@@ -177,11 +183,14 @@ function user32() {
   const point = koffi.struct({ x: 'int32_t', y: 'int32_t' })
   const windowFromPoint = lib.func('WindowFromPoint', 'uintptr_t', [point])
   const ancestor = lib.func('uintptr_t GetAncestor(uintptr_t, uint32_t)')
+  const getClassName = lib.func('int GetClassNameW(uintptr_t, void *, int)')
   const rectBuf = Buffer.alloc(16)
   const gui = Buffer.alloc(GUI_THREAD_INFO_SIZE)
   const info = Buffer.alloc(8)
   info.writeUInt32LE(info.length)
   return {
+    isIconic: lib.func('int IsIconic(uintptr_t)'),
+    showWindow: lib.func('int ShowWindow(uintptr_t, int)'),
     windowRect(hwnd) {
       // GetWindowRect can leave an invisible resize border on the previous display.
       const DWMWA_EXTENDED_FRAME_BOUNDS = 9
@@ -195,6 +204,14 @@ function user32() {
     },
     ...foregroundApi(lib),
     rootAt: (pos) => ancestor(windowFromPoint(pos), 2), // GA_ROOT
+    shell: lib.func('uintptr_t GetShellWindow()'),
+    windowAt: windowFromPoint,
+    ancestor,
+    className(hwnd) {
+      const buf = Buffer.alloc(128)
+      const length = getClassName(hwnd, buf, buf.length / 2)
+      return buf.toString('utf16le', 0, length * 2)
+    },
     activate: lib.func('int SetForegroundWindow(uintptr_t)'),
     state: lib.func('int16_t GetAsyncKeyState(int)'),
     cursor: lib.func('int SetCursorPos(int, int)'),
@@ -372,8 +389,31 @@ export function openWindows({ screen }, display, api = user32(), now = () => per
     // while Windows is dispatching activation messages to the approval panel.
     focusState(panelHandle) {
       const hwnd = closed ? null : api.current()
+      // 只有系统明确返回空句柄时才标记空前台。归属查询失败仍按未知窗口处理。
+      if (hwnd === 0 || hwnd === 0n) return { panel: false, external: null, noForeground: true }
       const panel = !!hwnd && BigInt(hwnd) === panelHandle.readBigUInt64LE()
       return { panel, external: panel || !hwnd ? null : windowId(hwnd) }
+    },
+    // A File Explorer folder also has a list view. Only accept the shell's
+    // desktop hierarchy and keep both HWNDs and their owning process IDs.
+    desktopTargetAt(pos) {
+      if (closed) return null
+      // At review we have a DIP target. At press time read actual physical
+      // coordinates: adjacent pixels can map to the same DIP.
+      const point = pos ? screen.dipToScreenPoint(pos) : api.physicalPosition()
+      if (!point || !Number.isInteger(point.x) || !Number.isInteger(point.y)) return null
+      const shell = api.shell()
+      const pid = shell && api.owner(shell)
+      if (!pid || pid === process.pid) return null
+      const list = api.windowAt(point)
+      if (!list || api.owner(list) !== pid || api.className(list) !== 'SysListView32') return null
+      const view = api.ancestor(list, 1) // GA_PARENT
+      if (!view || api.owner(view) !== pid || api.className(view) !== 'SHELLDLL_DefView') return null
+      const root = api.ancestor(list, 2) // GA_ROOT
+      if (!root || api.owner(root) !== pid || !['Progman', 'WorkerW'].includes(api.className(root))) return null
+      const id = String(root) + ':' + pid
+      const focused = foreground() === id && api.focus() === BigInt(list)
+      return { id, list: String(list) + ':' + pid, x: point.x, y: point.y, focused }
     },
     trialWindowAt(pos, id) {
       if (closed) return null
@@ -387,7 +427,12 @@ export function openWindows({ screen }, display, api = user32(), now = () => per
     activate(target) {
       const hwnd = BigInt(target.split(':')[0])
       // A stale window handle can be reused by a different process.
-      if (closed || windowId(hwnd) !== target || (foreground() !== target && !api.activate(hwnd)))
+      if (closed || windowId(hwnd) !== target) throw Error('无法确认目标窗口，已取消输入')
+      if (api.isIconic?.(hwnd)) {
+        api.showWindow(hwnd, 9) // SW_RESTORE can also change the foreground.
+        if (windowId(hwnd) !== target || api.isIconic(hwnd)) throw Error('无法确认目标窗口，已取消输入')
+      }
+      if (foreground() !== target && !api.activate(hwnd))
         throw Error('无法确认目标窗口，已取消输入')
       // Control.restore also waits for an exact foreground match before typing.
     },
@@ -395,7 +440,8 @@ export function openWindows({ screen }, display, api = user32(), now = () => per
       if (closed || !target) return null
       try {
         const hwnd = BigInt(String(target).split(':')[0])
-        if (windowId(hwnd) !== target) return null
+        // A minimized window's placeholder rectangle is outside every display.
+        if (windowId(hwnd) !== target || api.isIconic?.(hwnd)) return null
         const bounds = api.windowRect?.(hwnd)
         if (!bounds) return null
         const { left, top, right, bottom } = bounds

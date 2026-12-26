@@ -309,6 +309,26 @@ test('doctor CLI --json prints only summary fields, hides credentials and keeps 
   }
 })
 
+test('doctor CLI -h and --help print usage and exit 0 without running checks or reading credentials', () => {
+  const script = fileURLToPath(new URL('../tools/doctor.mjs', import.meta.url))
+  const secret = 'top-secret-help-key'
+  const env = { PATH: process.env.PATH, ANTHROPIC_API_KEY: secret }
+
+  for (const args of [['-h'], ['--help'], ['--help', '--json'], ['--json', '-h']]) {
+    const result = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env })
+    assert.equal(result.error, undefined)
+    assert.equal(result.status, 0, args.join(' '))
+    assert.match(result.stdout, /^Usage: node tools\/doctor\.mjs \[--json\]/)
+    assert.match(result.stdout, /--json/)
+    assert.match(result.stdout, /Exit codes: 0 .*1 /s)
+    assert.doesNotMatch(result.stdout, /Open Skydive Doctor \(/)
+    assert.doesNotMatch(result.stdout, /^\[(OK|WARN|MISSING)\] /m)
+    assert.doesNotMatch(result.stdout, /"checks"/)
+    assert.doesNotMatch(result.stdout + result.stderr, new RegExp(secret))
+    assert.equal(result.stderr, '')
+  }
+})
+
 test('runDoctor reports optional offline TTS status across platforms without failing overall ok when missing', async () => {
   const macOk = await runDoctor({
     platform: 'darwin',

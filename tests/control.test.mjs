@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 使用模拟桌面驱动与真实 Session、Control。
+ * [OUTPUT]: 验证审批、焦点切换和实际派发的按键序列。
+ * [POS]: 覆盖面板起点、桌面双击和跨窗口输入保护。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
@@ -268,6 +274,151 @@ test('Control enforces panel occlusion, region bounds, guide mode, and restores 
   )
   assert.deepEqual(state.activated, [10])
   assert.deepEqual(state.events.at(-1), ['key', 'enter'])
+})
+
+// The desktop is visible beside an active app. Press one can activate
+// Explorer's icon list while the rest of the double-click is still pending.
+async function desktopDoubleClick(t, scenario) {
+  let session, presses = 0
+  const desktop = { id: '20:123', list: '21:123', x: 450, y: 450 }
+  const { control, driver, state } = harness(t, {
+    os: 'win32',
+    callbacks: { focus: (id, noForeground) => session?.observeFocus(id, noForeground) },
+    driver: {
+      desktopTargetAt(point) {
+        if (scenario === 'ordinary' || (scenario === 'covered' && presses) ||
+            (scenario === 'covered before' && !point)) return null
+        return {
+          ...desktop, focused: state.foreground === desktop.id && scenario !== 'wrong child',
+          list: scenario === 'replaced' && presses ? '22:123' : desktop.list,
+          x: scenario === 'shifted' && presses ? 451 : desktop.x,
+        }
+      },
+    },
+  })
+  const fromPanel = scenario.startsWith('initial panel')
+  let emptyPanelGap = true
+  if (fromPanel) {
+    control.target = null
+    state.foreground = null
+    state.panelFocused = scenario !== 'initial panel unknown origin'
+    control.panel.getNativeWindowHandle = () => Buffer.alloc(8)
+    driver.focusState = () => ({
+      panel: state.panelFocused, external: state.panelFocused ? null : state.foreground,
+      noForeground: !state.panelFocused && state.foreground === null && emptyPanelGap,
+    })
+  }
+  let noForeground = scenario !== 'gap after unknown'
+  if (scenario.startsWith('gap')) {
+    control.panel.getNativeWindowHandle = () => Buffer.alloc(8)
+    driver.focusState = () => ({ panel: false, external: state.foreground, noForeground: state.foreground === null && noForeground })
+  }
+  const button = driver.button
+  driver.button = (...args) => {
+    button(...args)
+    if (args[1]) presses++
+    if (fromPanel && args[1] && presses === 1) {
+      state.panelFocused = false
+      if (scenario !== 'initial panel direct') control.observe()
+      if (scenario === 'initial panel unknown gap') {
+        emptyPanelGap = false
+        control.observe()
+      }
+      if (scenario === 'initial panel detour') {
+        state.foreground = '33:78'
+        control.observe()
+      }
+    }
+    if (args[1] && presses === 1 && scenario.startsWith('gap')) {
+      state.foreground = null
+      control.observe()
+      if (scenario === 'gap then unknown') noForeground = false
+      if (scenario === 'gap after unknown') noForeground = true
+      control.observe()
+      if (scenario === 'gap detour') session.observeFocus('30:456')
+    }
+    if (args[1] || presses !== 1) return
+    if (scenario === 'gap unresolved' || scenario === 'initial panel unresolved') return
+    if (scenario === 'detour') session.observeFocus('30:456')
+    if (scenario !== 'stable') state.foreground = scenario === 'popup' ? '30:456' : desktop.id
+    if (scenario === 'panel') state.panelFocused = false
+  }
+  session = new Session({
+    focusToken: () => control.focusToken(),
+    preview: (a) => control.rememberTarget(a),
+    plan(task) {
+      task.observe({ hash: 'frame-' + task.rounds })
+      return task.rounds === 1 ? [{ name: 'doubleClick', x: 300, y: 300 }] : [{ name: 'done', text: 'OK' }]
+    },
+    perform: (...args) => control.perform(...args),
+  }, () => {}, { countdownMs: 0 })
+  session.config = { ...defaults, desktop: true, mode: 'vision', askPolicy: 'always', countdown: false, brain: 'single' }
+  const work = scenario === 'external'
+    ? session.submitActions([{ name: 'doubleClick', x: 300, y: 300 }])
+    : session.submit('Open the desktop shortcut')
+  await flush()
+  assert.equal(session.state.phase, 'review', session.state.text)
+  if (scenario === 'initial panel lost') state.panelFocused = false
+  if (scenario === 'initial panel before' || scenario === 'initial panel empty before') {
+    state.panelFocused = false
+    state.foreground = scenario === 'initial panel before' ? '33:78' : null
+    control.observe()
+    state.panelFocused = true
+  }
+  if (scenario === 'gap before') {
+    state.foreground = null
+    control.observe()
+    state.foreground = 10
+    control.observe()
+  }
+  if (scenario === 'before') state.foreground = desktop.id
+  if (scenario === 'panel') state.panelFocused = true
+  session.review(session.state.id, true)
+  await work
+  const buttons = state.events.filter(([kind]) => kind === 'button').map(([, , down]) => down)
+  return { buttons, phase: session.state.phase, text: session.state.text }
+}
+
+test('Windows initial panel can hand off to the exact reviewed desktop with no prior external focus', async (t) => {
+  for (const scenario of ['initial panel direct', 'initial panel empty']) {
+    const result = await desktopDoubleClick(t, scenario)
+    assert.deepEqual(result.buttons, [true, false, true, false], scenario)
+    assert.equal(result.phase, 'done', result.text)
+  }
+})
+
+test('Windows initial panel never authorizes unknown origin, lost panel, unknown gap or detour', async (t) => {
+  for (const suffix of ['unknown origin', 'lost', 'before', 'empty before', 'unknown gap', 'detour', 'unresolved']) {
+    const result = await desktopDoubleClick(t, 'initial panel ' + suffix)
+    assert.deepEqual(result.buttons, ['unknown gap', 'detour', 'unresolved'].includes(suffix) ? [true, false] : [], suffix)
+    assert.equal(result.phase, 'error', suffix)
+  }
+})
+
+test('Windows finishes the reviewed double-click when the first press focuses the desktop list', async (t) => {
+  for (const scenario of ['stable', 'desktop', 'panel']) {
+    const result = await desktopDoubleClick(t, scenario)
+    assert.deepEqual(result.buttons, [true, false, true, false], result.text)
+    assert.equal(result.phase, 'done', result.text)
+  }
+})
+
+test('Windows accepts an empty foreground interval only between presses on the reviewed desktop', async (t) => {
+  const result = await desktopDoubleClick(t, 'gap')
+  assert.deepEqual(result.buttons, [true, false, true, false], result.text)
+  assert.equal(result.phase, 'done')
+})
+
+test('Windows never transfers a desktop double-click to a different target or across a focus detour', async (t) => {
+  for (const scenario of [
+    'before', 'covered before', 'ordinary', 'popup', 'wrong child', 'covered', 'replaced', 'shifted', 'detour', 'external',
+    'gap before', 'gap detour', 'gap unresolved', 'gap then unknown', 'gap after unknown',
+  ]) {
+    const result = await desktopDoubleClick(t, scenario)
+    assert.deepEqual(result.buttons, scenario.endsWith('before') ? [] : [true, false], scenario)
+    assert.equal(result.phase, 'error', scenario)
+    assert.match(result.text, /无法确认目标窗口|目标已变化/, scenario)
+  }
 })
 
 test('Control observes physical mouse button pressed during doubleClick inter-click gap', async (t) => {

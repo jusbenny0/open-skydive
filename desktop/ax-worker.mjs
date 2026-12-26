@@ -120,3 +120,12 @@ export function runAxWorker(port, config = {}, createBackend = loadDefaultBacken
 }
 
 if (parentPort) runAxWorker(parentPort, workerData)
+else if (process.send && process.argv[2] === '--ax-process') {
+  // Also covers the app quitting or crashing without a close message.
+  process.on('disconnect', () => process.exit())
+  runAxWorker({
+    on: (event, listener) => process.on(event, listener),
+    postMessage: (msg) => process.send(msg),
+    close: () => process.disconnect(),
+  })
+}

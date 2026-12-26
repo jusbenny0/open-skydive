@@ -4,6 +4,8 @@ import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from '
 import { join } from 'node:path'
 
 export const HIDDEN_LAUNCH_ARG = '--hidden'
+export const TRAY_MENU_SLOTS = Object.freeze(['shell', 'quickActions', 'companion', 'suggestions', 'footer'])
+const MAX_INLINE_PINNED_ACTIONS = 6
 
 export const DEFAULT_TRAY_PREFERENCES = Object.freeze({
   trayEnabled: false,
@@ -109,6 +111,8 @@ function menuLabels(language) {
       startVoice: 'Empezar a escuchar',
       stopVoice: 'Dejar de escuchar',
       emergencyStop: 'Parada de emergencia',
+      quickActions: 'Acciones rápidas fijadas',
+      moreQuickActions: 'Más acciones rápidas',
       startupOptions: 'Opciones de inicio y bandeja',
       keepInTray: 'Mantener en la bandeja al cerrar',
       openAtLogin: 'Iniciar en silencio al encender',
@@ -124,6 +128,8 @@ function menuLabels(language) {
         startVoice: 'Start listening',
         stopVoice: 'Stop listening',
         emergencyStop: 'Emergency stop',
+        quickActions: 'Pinned quick actions',
+        moreQuickActions: 'More quick actions',
         startupOptions: 'Startup & tray options',
         keepInTray: 'Keep in system tray when closed',
         openAtLogin: 'Start silently at login',
@@ -137,6 +143,8 @@ function menuLabels(language) {
         startVoice: '开始语音',
         stopVoice: '停止语音',
         emergencyStop: '紧急停止',
+        quickActions: '置顶快捷动作',
+        moreQuickActions: '更多快捷动作',
         startupOptions: '启动与常驻选项',
         keepInTray: '关闭窗口时常驻托盘',
         openAtLogin: '开机静默自启',
@@ -146,6 +154,34 @@ function menuLabels(language) {
       }
 }
 
+function sanitizeSectionItems(items) {
+  if (!Array.isArray(items)) return []
+  return items.filter((item) => item && typeof item === 'object')
+}
+
+function buildPinnedQuickActionItems(pinnedQuickActions, L, actions) {
+  const list = Array.isArray(pinnedQuickActions)
+    ? pinnedQuickActions.filter((item) => item && !item.broken && typeof item.id === 'string' && typeof item.name === 'string')
+    : []
+  if (!list.length) return []
+  const toMenuItem = (item) => ({
+    id: `quickAction:${item.id}`,
+    label: item.name,
+    click: () => actions.triggerQuickAction?.(item.id),
+  })
+  if (list.length <= MAX_INLINE_PINNED_ACTIONS) {
+    return list.map(toMenuItem)
+  }
+  return [
+    ...list.slice(0, MAX_INLINE_PINNED_ACTIONS).map(toMenuItem),
+    {
+      id: 'moreQuickActions',
+      label: L.moreQuickActions,
+      submenu: list.slice(MAX_INLINE_PINNED_ACTIONS).map(toMenuItem),
+    },
+  ]
+}
+
 export function buildTrayMenuTemplate({
   en = false,
   visible = true,
@@ -153,6 +189,8 @@ export function buildTrayMenuTemplate({
   openAtLoginSupported = false,
   prefs = DEFAULT_TRAY_PREFERENCES,
   actions = {},
+  pinnedQuickActions = [],
+  menuSections = {},
 }) {
   const L = menuLabels(en)
   const startupSubmenu = [
@@ -183,7 +221,17 @@ export function buildTrayMenuTemplate({
     },
   ]
 
-  return [
+  const sections = menuSections && typeof menuSections === 'object' ? menuSections : {}
+  const shellItems = sanitizeSectionItems(sections.shell)
+  const quickActionItems = [
+    ...buildPinnedQuickActionItems(pinnedQuickActions, L, actions),
+    ...sanitizeSectionItems(sections.quickActions),
+  ]
+  const companionItems = sanitizeSectionItems(sections.companion)
+  const suggestionItems = sanitizeSectionItems(sections.suggestions)
+  const footerItems = sanitizeSectionItems(sections.footer)
+
+  const template = [
     {
       id: 'toggleVisible',
       label: visible ? L.hide : L.show,
@@ -199,19 +247,44 @@ export function buildTrayMenuTemplate({
       label: L.emergencyStop,
       click: () => actions.emergencyStop?.(),
     },
+  ]
+
+  if (shellItems.length) {
+    template.push({ type: 'separator' }, ...shellItems)
+  }
+  if (quickActionItems.length) {
+    template.push({ type: 'separator' }, ...quickActionItems)
+  }
+  if (companionItems.length) {
+    template.push({ type: 'separator' }, ...companionItems)
+  }
+  if (suggestionItems.length) {
+    template.push({ type: 'separator' }, ...suggestionItems)
+  }
+
+  template.push(
     { type: 'separator' },
     {
       id: 'startupOptions',
       label: L.startupOptions,
       submenu: startupSubmenu,
     },
+  )
+
+  if (footerItems.length) {
+    template.push({ type: 'separator' }, ...footerItems)
+  }
+
+  template.push(
     { type: 'separator' },
     {
       id: 'quit',
       label: L.quit,
       click: () => actions.quit?.(),
     },
-  ]
+  )
+
+  return template
 }
 
 function createTrayIcon(electron, iconPath, platform) {
@@ -247,6 +320,57 @@ export function createTrayController({
   const suspended = new Set()
   let isEnglish = en === true
   let lastLoginSyncError = ''
+  const menuContributors = new Map(TRAY_MENU_SLOTS.map((slot) => [slot, new Set()]))
+
+  function collectMenuSections() {
+    const ctx = {
+      en: isEnglish,
+      visible: isWindowVisible(),
+      hidden,
+      micOn: Boolean(hooks.isMicOn?.()),
+      prefs: { ...prefs },
+    }
+    const sections = {}
+    for (const slot of TRAY_MENU_SLOTS) {
+      const items = []
+      const hookItems = hooks.getMenuSection?.(slot, ctx)
+      if (Array.isArray(hookItems)) items.push(...hookItems)
+      for (const fn of menuContributors.get(slot)) {
+        try {
+          const produced = fn(ctx)
+          if (Array.isArray(produced)) items.push(...produced)
+        } catch {}
+      }
+      if (items.length) sections[slot] = items
+    }
+    return sections
+  }
+
+  function registerMenuContributor(slot, contributor) {
+    if (!menuContributors.has(slot) || typeof contributor !== 'function') {
+      throw Error(`无效的托盘菜单插入点：${slot}`)
+    }
+    const bucket = menuContributors.get(slot)
+    bucket.add(contributor)
+    refreshMenu()
+    return () => {
+      bucket.delete(contributor)
+      refreshMenu()
+    }
+  }
+
+  function triggerQuickAction(actionId) {
+    if (quitting || suspended.size) {
+      return { ok: false, reason: quitting ? 'quitting' : 'suspended' }
+    }
+    // Always reveal first without auto-starting voice; permission restore runs in hook.
+    const revealed = reveal({ triggerVoice: false, allowListen: false })
+    if (!revealed || !isWindowVisible()) {
+      return { ok: false, reason: 'window_not_visible' }
+    }
+    const result = hooks.onTriggerQuickAction?.(actionId, { fromTray: true, revealed: true })
+    return { ok: true, result }
+  }
 
   const status = () => ({
     trayEnabled: prefs.trayEnabled,
@@ -306,12 +430,15 @@ export function createTrayController({
     if (!tray || tray.isDestroyed?.()) return
     const Menu = electron?.Menu
     if (!Menu || typeof Menu.buildFromTemplate !== 'function') return
+    const pinnedQuickActions = typeof hooks.getPinnedQuickActions === 'function' ? hooks.getPinnedQuickActions() : []
     const template = buildTrayMenuTemplate({
       en: isEnglish,
       visible: isWindowVisible(),
       micOn: Boolean(hooks.isMicOn?.()),
       openAtLoginSupported,
       prefs,
+      pinnedQuickActions,
+      menuSections: collectMenuSections(),
       actions: {
         show: () => reveal(),
         hide: () => hideToTray('tray-menu-hide'),
@@ -324,6 +451,7 @@ export function createTrayController({
           }
         },
         emergencyStop: () => emergencyStop(),
+        triggerQuickAction: (actionId) => triggerQuickAction(actionId),
         toggleTrayEnabled: () => setPreferences({ trayEnabled: !prefs.trayEnabled }),
         toggleOpenAtLogin: () => setPreferences({ openAtLogin: !prefs.openAtLogin }),
         toggleListenOnReveal: () => setPreferences({ listenOnReveal: !prefs.listenOnReveal }),
@@ -339,6 +467,7 @@ export function createTrayController({
     if (hooks.isSelecting?.()) return false
     if (prefs.trayEnabled && !ensureTray()) return false
     hidden = true
+    hooks.onCancelPendingQuickAction?.(reason)
     hooks.onStopAll?.(reason)
     const win = hooks.getWindow?.()
     if (win && !win.isDestroyed?.()) {
@@ -459,6 +588,7 @@ export function createTrayController({
 
   function handlePowerSuspend(reason = 'sleep') {
     suspended.add(reason)
+    hooks.onCancelPendingQuickAction?.('power-suspend')
     hooks.onStopAll?.('power-suspend')
     refreshMenu()
     notifyStatus()
@@ -474,6 +604,7 @@ export function createTrayController({
   }
 
   function emergencyStop() {
+    hooks.onCancelPendingQuickAction?.('emergency-stop')
     hooks.onEmergencyStop?.()
     refreshMenu()
     notifyStatus()
@@ -482,6 +613,7 @@ export function createTrayController({
   function quit() {
     if (quitting) return
     quitting = true
+    hooks.onCancelPendingQuickAction?.('quit')
     hooks.onStopAll?.('quit')
     destroyTrayIcon()
     hooks.onQuit?.()
@@ -505,6 +637,8 @@ export function createTrayController({
     setPreferences,
     setLanguage,
     refreshMenu,
+    registerMenuContributor,
+    triggerQuickAction,
     ensureTray,
     hideToTray,
     reveal,

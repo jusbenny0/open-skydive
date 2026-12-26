@@ -15,7 +15,7 @@ import {
 } from 'node:fs'
 import { createServer } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, win32 } from 'node:path'
+import { dirname, join, resolve, win32 } from 'node:path'
 import { action } from '../src/actions.mjs'
 
 const MAX_BODY = 64 * 1024
@@ -24,13 +24,20 @@ const DISCOVERY_FILE = 'bridge.json'
 const TOKEN_PATTERN = /^[\x21-\x7e]{32,256}$/
 const SID_PATTERN = /^S-1-\d+(?:-\d+)+$/
 const WINDOWS_SYSTEM_SIDS = new Set(['SY', 'S-1-5-18', 'BA', 'S-1-5-32-544'])
+const UNIX_SOCKET_MAX_BYTES_DARWIN = 103
+const UNIX_SOCKET_MAX_BYTES_LINUX = 107
 
+export const PRIVATE_TRANSPORT = 'ipc'
+export const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{16,128}$/
+export const WINDOWS_PIPE_PATTERN = /^\\\\\.\\pipe\\open-skydive-[A-Za-z0-9._-]{8,128}$/
 export const overlayActions = new Set(['mark', 'arrow', 'draw', 'clear'])
 
 export const DISCOVERY_PERMISSION_FALLBACK_ZH =
   '无法确保本机发现文件的私有权限，已拒绝写入。请改用 SKYDIVE_MCP_PORT 和 SKYDIVE_MCP_TOKEN 环境变量启动。'
 export const DISCOVERY_ENV_PRIORITY_ZH =
   '已通过环境变量启用 MCP 桥接，请先移除 SKYDIVE_MCP_PORT 和 SKYDIVE_MCP_TOKEN。'
+export const PRIVATE_IPC_FALLBACK_FORBIDDEN_ZH =
+  '私有 IPC 模式下无法建立受限本机通道，已拒绝静默切换到 HTTP 或整屏抓取。'
 
 let cachedWindowsSid = null
 
@@ -49,8 +56,170 @@ function authorized(req, expected) {
   return timingSafeEqual(digest(header.slice(7)), expected)
 }
 
+function sessionAuthorized(req, expectedSession) {
+  const raw = req.headers['x-skydive-session']
+  if (typeof raw !== 'string' || !raw.trim()) return false
+  return timingSafeEqual(digest(raw.trim()), expectedSession)
+}
+
 export function generateBridgeToken() {
   return randomBytes(32).toString('hex')
+}
+
+export function generateSessionId() {
+  return randomBytes(16).toString('hex')
+}
+
+export function isPrivateIpcEnv(env = process.env) {
+  const flag = String(env?.SKYDIVE_MCP_PRIVATE ?? '').trim().toLowerCase()
+  if (flag === '1' || flag === 'true') return true
+  const mode = String(env?.SKYDIVE_MCP_TRANSPORT ?? '').trim().toLowerCase()
+  return mode === 'ipc' || mode === 'private'
+}
+
+export function explicitSocketFromEnv(env = process.env) {
+  return String(env?.SKYDIVE_MCP_SOCKET ?? env?.SKYDIVE_MCP_PIPE ?? '').trim()
+}
+
+export function userPipeTag({ sid, env = process.env } = {}) {
+  const raw =
+    (typeof sid === 'string' && sid.trim().toUpperCase()) ||
+    String(env?.USERNAME || env?.USER || '').trim().toLowerCase()
+  if (!raw) throw Error('Could not determine current user identity for Windows named pipe')
+  return createHash('sha256').update(raw).digest('hex').slice(0, 12)
+}
+
+export function privateEndpointPath({
+  dir,
+  platform = process.platform,
+  sessionId = generateSessionId(),
+  sid,
+  env = process.env,
+} = {}) {
+  if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId)) {
+    throw Error('Invalid private bridge sessionId')
+  }
+  if (platform === 'win32') {
+    const tag = userPipeTag({ sid, env })
+    const pipe = `\\\\.\\pipe\\open-skydive-${tag}-${sessionId.slice(0, 16)}`
+    if (!WINDOWS_PIPE_PATTERN.test(pipe)) throw Error('Invalid Windows named pipe path')
+    return pipe
+  }
+  if (typeof dir !== 'string' || !dir.trim()) {
+    throw Error(PRIVATE_IPC_FALLBACK_FORBIDDEN_ZH)
+  }
+  const sockPath = join(dir, `s-${sessionId.slice(0, 8)}.sock`)
+  const maxBytes = platform === 'darwin' ? UNIX_SOCKET_MAX_BYTES_DARWIN : UNIX_SOCKET_MAX_BYTES_LINUX
+  if (Buffer.byteLength(sockPath, 'utf8') > maxBytes) {
+    throw Error(
+      `Unix domain socket path exceeds ${maxBytes}-byte OS limit; configure a shorter SKYDIVE_MCP_DIR (refusing to fall back to HTTP).`,
+    )
+  }
+  return sockPath
+}
+
+export function validatePrivateEndpoint({
+  socketPath,
+  dir,
+  platform = process.platform,
+  getuid = process.getuid,
+  sid,
+  expectedUserTag,
+  requireExists = true,
+} = {}) {
+  if (typeof socketPath !== 'string' || !socketPath.trim() || socketPath.includes('\0')) {
+    return { ok: false, reason: 'invalid', error: 'Private IPC endpoint path is invalid.' }
+  }
+  const clean = socketPath.trim()
+  if (platform === 'win32') {
+    if (!WINDOWS_PIPE_PATTERN.test(clean)) {
+      return {
+        ok: false,
+        reason: 'insecure',
+        error: 'Private IPC endpoint must be a local open-skydive Windows named pipe.',
+      }
+    }
+    const tag = expectedUserTag || (sid && SID_PATTERN.test(sid) ? userPipeTag({ sid }) : null)
+    if (tag && !clean.startsWith(`\\\\.\\pipe\\open-skydive-${tag}-`)) {
+      return {
+        ok: false,
+        reason: 'insecure',
+        error: 'Windows named pipe belongs to a different user.',
+      }
+    }
+    return { ok: true, kind: 'pipe', socketPath: clean }
+  }
+
+  const resolvedSock = resolve(clean)
+  const parentDir = dirname(resolvedSock)
+  if (dir !== undefined && dir !== null) {
+    const resolvedDir = resolve(dir)
+    if (parentDir !== resolvedDir) {
+      return {
+        ok: false,
+        reason: 'insecure',
+        error: 'Private IPC socket must reside directly inside the private bridge directory.',
+      }
+    }
+  }
+  const uid = currentUid(getuid)
+  const parentStat = lstatSync(parentDir, { throwIfNoEntry: false })
+  if (!parentStat) {
+    return { ok: false, reason: 'stale', error: 'Private IPC socket directory does not exist.' }
+  }
+  if (
+    parentStat.isSymbolicLink() ||
+    !parentStat.isDirectory() ||
+    (uid !== null && parentStat.uid !== uid) ||
+    (parentStat.mode & 0o777) !== 0o700
+  ) {
+    return {
+      ok: false,
+      reason: 'insecure',
+      error: 'Private IPC socket directory must be 0700 and owned by the current user.',
+    }
+  }
+  const st = lstatSync(resolvedSock, { throwIfNoEntry: false })
+  if (!st) {
+    if (!requireExists) return { ok: true, kind: 'unix', socketPath: resolvedSock }
+    return { ok: false, reason: 'stale', error: 'Private IPC socket does not exist.' }
+  }
+  if (st.isSymbolicLink() || !st.isSocket()) {
+    return {
+      ok: false,
+      reason: 'insecure',
+      error: 'Private IPC endpoint must be a Unix domain socket (symlinks are rejected).',
+    }
+  }
+  if (uid !== null && st.uid !== uid) {
+    return {
+      ok: false,
+      reason: 'insecure',
+      error: 'Private IPC socket is not owned by the current user.',
+    }
+  }
+  if ((st.mode & 0o777) !== 0o600) {
+    return {
+      ok: false,
+      reason: 'insecure',
+      error: 'Private IPC socket permissions must be 0600.',
+    }
+  }
+  return { ok: true, kind: 'unix', socketPath: resolvedSock }
+}
+
+export function safeUnlinkSocketSync({ socketPath, platform = process.platform, getuid = process.getuid } = {}) {
+  if (platform === 'win32' || typeof socketPath !== 'string' || !socketPath.trim()) return false
+  const st = lstatSync(socketPath, { throwIfNoEntry: false })
+  if (!st || st.isSymbolicLink() || !st.isSocket()) return false
+  const uid = currentUid(getuid)
+  if (uid !== null && st.uid !== uid) return false
+  try {
+    unlinkSync(socketPath)
+    return true
+  } catch {
+    return false
+  }
 }
 
 export function isPidAlive(pid) {
@@ -228,7 +397,7 @@ function currentUid(getuid = process.getuid) {
   return typeof getuid === 'function' ? getuid() : null
 }
 
-function ensurePrivateDir({
+export function ensurePrivateDir({
   dir,
   platform = process.platform,
   env = process.env,
@@ -276,18 +445,58 @@ function validateDiscoveryRecord(parsed) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, error: 'Bridge discovery file must contain a JSON object.' }
   }
-  const { pid, port, token, startedAt } = parsed
+  const { transport, pid, port, socketPath, sessionId, token, startedAt, expiresAt, uid, sid } = parsed
+  if (transport !== undefined && transport !== 'http' && transport !== PRIVATE_TRANSPORT) {
+    return { ok: false, error: 'Bridge discovery file has an unsupported transport.' }
+  }
   if (!Number.isInteger(pid) || pid <= 0) {
     return { ok: false, error: 'Bridge discovery file has an invalid pid.' }
-  }
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    return { ok: false, error: 'Bridge discovery file has an invalid port.' }
   }
   if (typeof token !== 'string' || !TOKEN_PATTERN.test(token.trim())) {
     return { ok: false, error: 'Bridge discovery file has an invalid token.' }
   }
   if (typeof startedAt !== 'string' || Number.isNaN(Date.parse(startedAt))) {
     return { ok: false, error: 'Bridge discovery file has an invalid startedAt timestamp.' }
+  }
+  if (expiresAt !== undefined && expiresAt !== null) {
+    if (typeof expiresAt !== 'string' || Number.isNaN(Date.parse(expiresAt))) {
+      return { ok: false, error: 'Bridge discovery file has an invalid expiresAt timestamp.' }
+    }
+  }
+  if (transport === PRIVATE_TRANSPORT) {
+    if (port !== undefined && port !== null) {
+      return { ok: false, error: 'Private IPC bridge discovery record must not specify a TCP port.' }
+    }
+    if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId.trim())) {
+      return { ok: false, error: 'Bridge discovery file has an invalid sessionId.' }
+    }
+    if (typeof socketPath !== 'string' || !socketPath.trim() || socketPath.includes('\0')) {
+      return { ok: false, error: 'Bridge discovery file has an invalid socketPath.' }
+    }
+    if (uid !== undefined && uid !== null && (!Number.isInteger(uid) || uid < 0)) {
+      return { ok: false, error: 'Bridge discovery file has an invalid uid.' }
+    }
+    if (sid !== undefined && sid !== null && (typeof sid !== 'string' || !SID_PATTERN.test(sid))) {
+      return { ok: false, error: 'Bridge discovery file has an invalid sid.' }
+    }
+    return {
+      ok: true,
+      record: {
+        version: 2,
+        transport: PRIVATE_TRANSPORT,
+        pid,
+        sessionId: sessionId.trim(),
+        socketPath: socketPath.trim(),
+        token: token.trim(),
+        startedAt,
+        ...(expiresAt ? { expiresAt } : {}),
+        ...(Number.isInteger(uid) ? { uid } : {}),
+        ...(typeof sid === 'string' ? { sid } : {}),
+      },
+    }
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return { ok: false, error: 'Bridge discovery file has an invalid port.' }
   }
   return {
     ok: true,
@@ -296,56 +505,105 @@ function validateDiscoveryRecord(parsed) {
       port,
       token: token.trim(),
       startedAt,
+      ...(expiresAt ? { expiresAt } : {}),
     },
   }
 }
 
 export function writeBridgeDiscovery({
   dir = defaultBridgeDir(),
+  transport = 'http',
   pid = process.pid,
   port,
+  socketPath,
+  sessionId,
   token,
   startedAt = new Date().toISOString(),
+  expiresAt,
+  uid,
+  sid,
   platform = process.platform,
   env = process.env,
   getuid = process.getuid,
   windowsAcl = defaultWindowsAcl(),
   requireWindowsUserRoot = true,
+  verifyEndpoint = true,
 } = {}) {
-  const checked = validateDiscoveryRecord({ pid, port, token, startedAt })
-  if (!checked.ok) throw Error(checked.error)
-  if (!dir) throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
+  const isIpc = transport === PRIVATE_TRANSPORT
+  if (!dir) throw Error(isIpc ? PRIVATE_IPC_FALLBACK_FORBIDDEN_ZH : DISCOVERY_PERMISSION_FALLBACK_ZH)
 
-  const dirInfo = ensurePrivateDir({
-    dir,
-    platform,
-    env,
-    getuid,
-    windowsAcl,
-    requireWindowsUserRoot,
-  })
+  let dirInfo
+  try {
+    dirInfo = ensurePrivateDir({
+      dir,
+      platform,
+      env,
+      getuid,
+      windowsAcl,
+      requireWindowsUserRoot,
+    })
+  } catch (err) {
+    if (isIpc) throw Error(PRIVATE_IPC_FALLBACK_FORBIDDEN_ZH, { cause: err })
+    throw err
+  }
+
+  const recordInput = isIpc
+    ? {
+        transport: PRIVATE_TRANSPORT,
+        pid,
+        socketPath,
+        sessionId,
+        token,
+        startedAt,
+        ...(expiresAt ? { expiresAt } : {}),
+        ...(platform === 'win32'
+          ? { sid: sid ?? dirInfo.sid }
+          : uid !== undefined
+            ? { uid }
+            : dirInfo.uid !== null
+              ? { uid: dirInfo.uid }
+              : {}),
+      }
+    : { pid, port, token, startedAt, ...(expiresAt ? { expiresAt } : {}) }
+
+  const checked = validateDiscoveryRecord(recordInput)
+  if (!checked.ok) throw Error(checked.error)
+
+  if (isIpc && verifyEndpoint) {
+    const endpointCheck = validatePrivateEndpoint({
+      socketPath: checked.record.socketPath,
+      dir,
+      platform,
+      getuid,
+      sid: dirInfo.sid,
+    })
+    if (!endpointCheck.ok) {
+      throw Error(endpointCheck.error || PRIVATE_IPC_FALLBACK_FORBIDDEN_ZH)
+    }
+  }
 
   const file = join(dir, DISCOVERY_FILE)
   const existing = lstatSync(file, { throwIfNoEntry: false })
   if (existing && (existing.isSymbolicLink() || !existing.isFile())) {
-    throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
+    throw Error(isIpc ? PRIVATE_IPC_FALLBACK_FORBIDDEN_ZH : DISCOVERY_PERMISSION_FALLBACK_ZH)
   }
 
   const temp = join(dir, `.bridge-${randomUUID()}.tmp`)
   const payload = JSON.stringify(checked.record) + '\n'
+  const permError = isIpc ? PRIVATE_IPC_FALLBACK_FORBIDDEN_ZH : DISCOVERY_PERMISSION_FALLBACK_ZH
   try {
     writeFileSync(temp, payload, { flag: 'wx', mode: 0o600, flush: true })
     if (platform === 'win32') {
       const tempStat = lstatSync(temp)
-      if (tempStat.isSymbolicLink() || !tempStat.isFile()) throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
+      if (tempStat.isSymbolicLink() || !tempStat.isFile()) throw Error(permError)
       windowsAcl.restrict(temp, false, dirInfo.sid)
       const tempAcl = verifyWindowsSddl(windowsAcl.readSddl(temp), dirInfo.sid)
-      if (!tempAcl.ok) throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
+      if (!tempAcl.ok) throw Error(permError)
       renameSync(temp, file)
       const finalStat = lstatSync(file)
-      if (finalStat.isSymbolicLink() || !finalStat.isFile()) throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
+      if (finalStat.isSymbolicLink() || !finalStat.isFile()) throw Error(permError)
       const finalAcl = verifyWindowsSddl(windowsAcl.readSddl(file), dirInfo.sid)
-      if (!finalAcl.ok) throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
+      if (!finalAcl.ok) throw Error(permError)
     } else {
       chmodSync(temp, 0o600)
       const tempStat = lstatSync(temp)
@@ -355,7 +613,7 @@ export function writeBridgeDiscovery({
         (dirInfo.uid !== null && tempStat.uid !== dirInfo.uid) ||
         (tempStat.mode & 0o777) !== 0o600
       ) {
-        throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
+        throw Error(permError)
       }
       renameSync(temp, file)
       const finalStat = lstatSync(file)
@@ -365,7 +623,7 @@ export function writeBridgeDiscovery({
         (dirInfo.uid !== null && finalStat.uid !== dirInfo.uid) ||
         (finalStat.mode & 0o777) !== 0o600
       ) {
-        throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
+        throw Error(permError)
       }
     }
     return { file, ...checked.record }
@@ -373,8 +631,8 @@ export function writeBridgeDiscovery({
     try {
       unlinkSync(temp)
     } catch {}
-    if (err?.message === DISCOVERY_PERMISSION_FALLBACK_ZH) throw err
-    throw Error(DISCOVERY_PERMISSION_FALLBACK_ZH)
+    if (err?.message === permError) throw err
+    throw Error(permError)
   }
 }
 
@@ -386,6 +644,7 @@ export function readBridgeDiscovery({
   pidAlive = isPidAlive,
   windowsAcl = defaultWindowsAcl(),
   requireWindowsUserRoot = true,
+  now = () => Date.now(),
 } = {}) {
   const targetDir = dir !== undefined ? dir : defaultBridgeDir({ env, platform })
   if (!targetDir) return { ok: false, reason: 'missing', file: null, error: null }
@@ -394,6 +653,7 @@ export function readBridgeDiscovery({
   const dirStat = lstatSync(targetDir, { throwIfNoEntry: false })
   if (!dirStat) return { ok: false, reason: 'missing', file, error: null }
 
+  let currentWinSid = null
   if (platform === 'win32') {
     if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
       return { ok: false, reason: 'insecure', file, error: 'Bridge discovery directory is not a regular directory.' }
@@ -415,10 +675,10 @@ export function readBridgeDiscovery({
       return { ok: false, reason: 'invalid', file, error: 'Bridge discovery file is too large.' }
     }
     try {
-      const sid = windowsAcl.getCurrentUserSid()
-      const dirAcl = verifyWindowsSddl(windowsAcl.readSddl(targetDir), sid)
+      currentWinSid = windowsAcl.getCurrentUserSid()
+      const dirAcl = verifyWindowsSddl(windowsAcl.readSddl(targetDir), currentWinSid)
       if (!dirAcl.ok) return { ok: false, reason: 'insecure', file, error: dirAcl.error }
-      const fileAcl = verifyWindowsSddl(windowsAcl.readSddl(file), sid)
+      const fileAcl = verifyWindowsSddl(windowsAcl.readSddl(file), currentWinSid)
       if (!fileAcl.ok) return { ok: false, reason: 'insecure', file, error: fileAcl.error }
     } catch {
       return { ok: false, reason: 'insecure', file, error: 'Could not verify Windows ACL on bridge discovery file.' }
@@ -486,30 +746,104 @@ export function readBridgeDiscovery({
 
   const checked = validateDiscoveryRecord(parsed)
   if (!checked.ok) return { ok: false, reason: 'invalid', file, error: checked.error }
-  const { pid, port, token, startedAt } = checked.record
-  if (!pidAlive(pid)) {
+  const record = checked.record
+  if (!pidAlive(record.pid)) {
     return {
       ok: false,
       reason: 'stale',
       file,
-      pid,
-      port,
-      startedAt,
-      error: `Bridge discovery file references an exited process (pid ${pid}).`,
+      pid: record.pid,
+      port: record.port ?? null,
+      socketPath: record.socketPath ?? null,
+      sessionId: record.sessionId ?? null,
+      startedAt: record.startedAt,
+      error: `Bridge discovery file references an exited process (pid ${record.pid}).`,
+    }
+  }
+  if (record.expiresAt && now() >= Date.parse(record.expiresAt)) {
+    return {
+      ok: false,
+      reason: 'expired',
+      file,
+      pid: record.pid,
+      port: record.port ?? null,
+      socketPath: record.socketPath ?? null,
+      sessionId: record.sessionId ?? null,
+      startedAt: record.startedAt,
+      expiresAt: record.expiresAt,
+      error: 'Bridge discovery session has expired.',
+    }
+  }
+  if (record.transport === PRIVATE_TRANSPORT) {
+    if (platform === 'win32') {
+      if (record.sid && currentWinSid && record.sid.toUpperCase() !== currentWinSid.toUpperCase()) {
+        return {
+          ok: false,
+          reason: 'insecure',
+          file,
+          error: 'Bridge discovery record belongs to a different Windows user.',
+        }
+      }
+    } else {
+      const uid = currentUid(getuid)
+      if (uid !== null && record.uid !== undefined && record.uid !== uid) {
+        return {
+          ok: false,
+          reason: 'insecure',
+          file,
+          error: 'Bridge discovery record belongs to a different user.',
+        }
+      }
+    }
+    const endpointCheck = validatePrivateEndpoint({
+      socketPath: record.socketPath,
+      dir: targetDir,
+      platform,
+      getuid,
+      sid: currentWinSid,
+    })
+    if (!endpointCheck.ok) {
+      return {
+        ok: false,
+        reason: endpointCheck.reason,
+        file,
+        pid: record.pid,
+        socketPath: record.socketPath,
+        sessionId: record.sessionId,
+        startedAt: record.startedAt,
+        error: endpointCheck.error,
+      }
+    }
+    return {
+      ok: true,
+      file,
+      transport: PRIVATE_TRANSPORT,
+      host: null,
+      port: null,
+      socketPath: endpointCheck.socketPath,
+      sessionId: record.sessionId,
+      pid: record.pid,
+      token: record.token,
+      startedAt: record.startedAt,
+      expiresAt: record.expiresAt ?? null,
+      uid: record.uid ?? null,
+      sid: record.sid ?? null,
     }
   }
   return {
     ok: true,
     file,
+    transport: 'http',
     host: '127.0.0.1',
-    pid,
-    port,
-    token,
-    startedAt,
+    pid: record.pid,
+    port: record.port,
+    token: record.token,
+    startedAt: record.startedAt,
+    ...(record.expiresAt ? { expiresAt: record.expiresAt } : {}),
   }
 }
 
-export function removeBridgeDiscovery({ dir = defaultBridgeDir(), pid, token } = {}) {
+export function removeBridgeDiscovery({ dir = defaultBridgeDir(), pid, token, sessionId } = {}) {
   if (!dir || !Number.isInteger(pid) || pid <= 0 || typeof token !== 'string' || !token.trim()) return false
   const dirStat = lstatSync(dir, { throwIfNoEntry: false })
   if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return false
@@ -519,6 +853,7 @@ export function removeBridgeDiscovery({ dir = defaultBridgeDir(), pid, token } =
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8'))
     if (parsed?.pid !== pid || !tokensEqual(parsed?.token, token.trim())) return false
+    if (sessionId && !tokensEqual(parsed?.sessionId, String(sessionId).trim())) return false
     unlinkSync(file)
     return true
   } catch {
@@ -611,10 +946,13 @@ function send(res, status, payload, headers = {}) {
   res.end(body)
 }
 
-export function startBridge({
-  port = 0,
+export function createBridgeHttpServer({
   token,
-  host = '127.0.0.1',
+  sessionId = null,
+  expiresAt = null,
+  now = () => Date.now(),
+  expectedUid = null,
+  verifyPeer = null,
   status,
   observe,
   annotate,
@@ -622,10 +960,21 @@ export function startBridge({
   submit,
   stop,
 }) {
-  if (!['127.0.0.1', '::1'].includes(host)) throw Error('Bridge must bind to a loopback address')
-  if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Bridge port must be 0..65535')
   if (typeof token !== 'string' || !token.trim()) throw Error('Bridge token is required')
+  if (sessionId !== null && (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId.trim()))) {
+    throw Error('Bridge sessionId is invalid')
+  }
+  const expiresAtMs =
+    expiresAt === null || expiresAt === undefined
+      ? null
+      : typeof expiresAt === 'number'
+        ? expiresAt
+        : Date.parse(expiresAt)
+  if (expiresAtMs !== null && !Number.isFinite(expiresAtMs)) {
+    throw Error('Bridge expiresAt is invalid')
+  }
   const expected = digest(token.trim())
+  const expectedSession = sessionId ? digest(sessionId.trim()) : null
   let revoked = false
   let closing = null
   const inFlight = new Set()
@@ -635,8 +984,41 @@ export function startBridge({
   const defaultSuspendedMessage = '应用已隐藏到托盘，桌面访问已暂停，请重新唤出并授权桌面共享'
 
   const server = createServer(async (req, res) => {
-    if (revoked || !authorized(req, expected)) {
-      return send(res, 401, { error: 'Unauthorized' }, revoked ? { connection: 'close' } : {})
+    if (revoked) {
+      return send(res, 401, { error: 'Bridge stopped' }, { connection: 'close' })
+    }
+    if (expiresAtMs !== null && now() >= expiresAtMs) {
+      revokeAndAbort('Bridge session expired')
+      return send(res, 401, { error: 'Bridge session expired', code: 'session_expired' }, { connection: 'close' })
+    }
+    if (verifyPeer) {
+      let peer
+      try {
+        peer = await verifyPeer(req.socket, req)
+      } catch (err) {
+        return send(
+          res,
+          403,
+          { error: err?.message || 'Peer verification failed', code: 'wrong_user' },
+          { connection: 'close' },
+        )
+      }
+      if (!peer || peer.ok === false || (expectedUid !== null && peer.uid !== undefined && peer.uid !== expectedUid)) {
+        send(
+          res,
+          403,
+          { error: peer?.error || 'Forbidden: caller user mismatch', code: 'wrong_user' },
+          { connection: 'close' },
+        )
+        if (req.socket && !req.socket.destroyed) req.socket.end()
+        return
+      }
+    }
+    if (!authorized(req, expected)) {
+      return send(res, 401, { error: 'Unauthorized' })
+    }
+    if (expectedSession && !sessionAuthorized(req, expectedSession)) {
+      return send(res, 401, { error: 'Invalid or expired bridge session', code: 'invalid_session' }, { connection: 'close' })
     }
     const ac = new AbortController()
     const entry = { ac, res }
@@ -650,15 +1032,28 @@ export function startBridge({
       if (req.method === 'GET' && path === '/v1/status') {
         const data = await status?.(ac.signal)
         if (revoked) return send(res, 401, { error: 'Bridge stopped' }, { connection: 'close' })
-        return send(res, 200, { ok: true, ...data, ...(desktopSuspended ? { desktop: false, sharing: false, suspended: true } : {}) })
+        return send(res, 200, {
+          ok: true,
+          ...data,
+          ...(sessionId ? { sessionId: sessionId.trim() } : {}),
+          ...(desktopSuspended ? { desktop: false, sharing: false, suspended: true } : {}),
+        })
       }
       entry.desktop = ['/v1/observe', '/v1/annotate', '/v1/act'].includes(path)
       if (desktopSuspended && entry.desktop)
         return send(res, 403, { error: suspendedReason, suspended: true })
       if (req.method === 'GET' && path === '/v1/observe') {
-        const image = await observe(ac.signal)
+        const observed = await observe(ac.signal)
         if (revoked) return send(res, 401, { error: 'Bridge stopped' }, { connection: 'close' })
-        return send(res, 200, { ok: true, image })
+        const image = typeof observed === 'string' ? observed : observed?.image
+        let privacy = typeof observed === 'object' && observed !== null ? observed.privacy : undefined
+        if (!privacy && typeof status === 'function') {
+          try {
+            const st = await status(ac.signal)
+            if (st?.privacy) privacy = st.privacy
+          } catch {}
+        }
+        return send(res, 200, { ok: true, image, ...(privacy ? { privacy } : {}) })
       }
       if (req.method === 'POST' && path === '/v1/annotate') {
         const body = await readJson(req)
@@ -746,13 +1141,13 @@ export function startBridge({
     }
   }
 
-  function revokeAndAbort() {
+  function revokeAndAbort(message = 'Bridge stopped') {
     revoked = true
-    const reason = Error('Bridge stopped')
+    const reason = Error(message)
     for (const { ac, res } of [...inFlight]) {
       ac.abort(reason)
       if (!res.headersSent && !res.destroyed) {
-        send(res, 401, { error: 'Bridge stopped' }, { connection: 'close' })
+        send(res, 401, { error: message }, { connection: 'close' })
       } else if (!res.destroyed) {
         res.destroy()
       }
@@ -775,25 +1170,51 @@ export function startBridge({
     return closing
   }
 
+  return {
+    server,
+    abortDesktop,
+    suspendDesktop(reason = defaultSuspendedMessage) {
+      desktopSuspended = true
+      suspendedReason = reason
+      abortDesktop(reason)
+    },
+    resumeDesktop() {
+      desktopSuspended = false
+      suspendedReason = ''
+    },
+    isDesktopSuspended: () => desktopSuspended,
+    revokeAndAbort,
+    close,
+  }
+}
+
+export function startBridge({
+  port = 0,
+  token,
+  host = '127.0.0.1',
+  status,
+  observe,
+  annotate,
+  act,
+  submit,
+  stop,
+}) {
+  if (!['127.0.0.1', '::1'].includes(host)) throw Error('Bridge must bind to a loopback address')
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw Error('Bridge port must be 0..65535')
+  const core = createBridgeHttpServer({ token, status, observe, annotate, act, submit, stop })
+
   return new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(port, host, () => {
-      const addr = server.address()
+    core.server.once('error', reject)
+    core.server.listen(port, host, () => {
+      const addr = core.server.address()
       resolve({
-        server,
+        server: core.server,
         port: typeof addr === 'object' && addr ? addr.port : port,
-        abortDesktop,
-        suspendDesktop(reason = defaultSuspendedMessage) {
-          desktopSuspended = true
-          suspendedReason = reason
-          abortDesktop(reason)
-        },
-        resumeDesktop() {
-          desktopSuspended = false
-          suspendedReason = ''
-        },
-        isDesktopSuspended: () => desktopSuspended,
-        close,
+        abortDesktop: core.abortDesktop,
+        suspendDesktop: core.suspendDesktop,
+        resumeDesktop: core.resumeDesktop,
+        isDesktopSuspended: core.isDesktopSuspended,
+        close: core.close,
       })
     })
   })
@@ -807,24 +1228,53 @@ export function createBridgeController({
   getuid = process.getuid,
   windowsAcl = defaultWindowsAcl(),
   requireWindowsUserRoot = true,
+  transport = isPrivateIpcEnv(env) ? PRIVATE_TRANSPORT : 'http',
+  sessionTtlMs = null,
+  verifyPeer,
   handlers = {},
   onRevoke,
   start = startBridge,
+  startPrivate,
   randomToken = generateBridgeToken,
+  randomSessionId = generateSessionId,
   now = () => new Date().toISOString(),
+  nowMs = () => Date.now(),
 } = {}) {
+  if (transport !== 'http' && transport !== PRIVATE_TRANSPORT) {
+    throw Error(`Unsupported bridge transport: ${transport}`)
+  }
+  const isPrivate = transport === PRIVATE_TRANSPORT
   let active = null
   let mode = 'off'
   let disposed = false
   let suspension = null
   let queue = Promise.resolve()
 
+  async function resolvePrivateStarter() {
+    if (startPrivate) return startPrivate
+    const mod = await import('./private-bridge.mjs')
+    return mod.startPrivateBridge
+  }
+
   function status() {
+    if (!isPrivate) {
+      return {
+        enabled: Boolean(active),
+        mode,
+        port: active?.port ?? null,
+        startedAt: active?.startedAt ?? null,
+        file: mode === 'discovery' ? active?.file ?? null : null,
+      }
+    }
     return {
       enabled: Boolean(active),
       mode,
-      port: active?.port ?? null,
+      transport: PRIVATE_TRANSPORT,
+      port: null,
+      endpoint: active?.socketPath ?? null,
+      sessionId: active?.sessionId ?? null,
       startedAt: active?.startedAt ?? null,
+      expiresAt: active?.expiresAt ?? null,
       file: mode === 'discovery' ? active?.file ?? null : null,
     }
   }
@@ -838,7 +1288,12 @@ export function createBridgeController({
     const closing = current.bridge.close()
     onRevoke?.()
     if (currentMode === 'discovery') {
-      removeBridgeDiscovery({ dir: current.dir, pid: current.pid, token: current.token })
+      removeBridgeDiscovery({
+        dir: current.dir,
+        pid: current.pid,
+        token: current.token,
+        sessionId: current.sessionId,
+      })
     }
     await closing
   }
@@ -853,7 +1308,59 @@ export function createBridgeController({
     return enqueue(async () => {
       if (disposed) return status()
       const rawPort = String(env?.SKYDIVE_MCP_PORT ?? '').trim()
+      const rawSocket = explicitSocketFromEnv(env)
+      if (rawPort && rawSocket) throw Error('Choose one MCP transport. Remove SKYDIVE_MCP_PORT or SKYDIVE_MCP_SOCKET / PIPE.')
       const rawToken = String(env?.SKYDIVE_MCP_TOKEN ?? '').trim()
+      if (isPrivate) {
+        if (rawPort) {
+          throw Error('Private IPC mode forbids TCP/HTTP bridge (remove SKYDIVE_MCP_PORT or disable SKYDIVE_MCP_PRIVATE).')
+        }
+        if (!rawSocket || !rawToken) return status()
+        if (active) await stopActive()
+        if (disposed) return status()
+        const starter = await resolvePrivateStarter()
+        const sessionId = String(env?.SKYDIVE_MCP_SESSION ?? '').trim()
+        if (!sessionId) throw Error('SKYDIVE_MCP_SESSION is required for explicit private IPC')
+        const startedAt = now()
+        const expiresAt =
+          Number.isFinite(sessionTtlMs) && sessionTtlMs > 0
+            ? new Date(nowMs() + sessionTtlMs).toISOString()
+            : null
+        const bridge = await starter({
+          dir: platform === 'win32' ? null : dirname(rawSocket),
+          socketPath: rawSocket,
+          token: rawToken,
+          sessionId,
+          expiresAt,
+          platform,
+          env,
+          getuid,
+          windowsAcl,
+          requireWindowsUserRoot,
+          verifyPeer,
+          now: nowMs,
+          ...handlers,
+        })
+        if (disposed) {
+          await bridge.close().catch(() => {})
+          return status()
+        }
+        if (suspension) bridge.suspendDesktop(suspension)
+        active = {
+          bridge,
+          port: null,
+          socketPath: bridge.socketPath,
+          sessionId: bridge.sessionId ?? sessionId,
+          startedAt,
+          expiresAt: bridge.expiresAt ?? expiresAt,
+          pid,
+          dir: null,
+          file: null,
+          token: rawToken,
+        }
+        mode = 'env'
+        return status()
+      }
       if (!rawPort || !rawToken) return status()
       if (active) await stopActive()
       if (disposed) return status()
@@ -878,7 +1385,13 @@ export function createBridgeController({
   function setDiscovery(enabled) {
     return enqueue(async () => {
       if (disposed) return status()
-      if (mode === 'env') throw Error(DISCOVERY_ENV_PRIORITY_ZH)
+      if (mode === 'env') {
+        throw Error(
+          isPrivate
+            ? '已通过环境变量启用私有 IPC 桥接，请先移除 SKYDIVE_MCP_SOCKET / SKYDIVE_MCP_PIPE 和 SKYDIVE_MCP_TOKEN。'
+            : DISCOVERY_ENV_PRIORITY_ZH,
+        )
+      }
       if (!enabled) {
         await stopActive()
         return status()
@@ -886,6 +1399,74 @@ export function createBridgeController({
       if (active && mode === 'discovery') return status()
       const token = randomToken()
       const startedAt = now()
+      if (isPrivate) {
+        const starter = await resolvePrivateStarter()
+        const sessionId = randomSessionId()
+        const expiresAt =
+          Number.isFinite(sessionTtlMs) && sessionTtlMs > 0
+            ? new Date(nowMs() + sessionTtlMs).toISOString()
+            : null
+        const bridge = await starter({
+          dir,
+          token,
+          sessionId,
+          expiresAt,
+          platform,
+          env,
+          getuid,
+          windowsAcl,
+          requireWindowsUserRoot,
+          verifyPeer,
+          now: nowMs,
+          ...handlers,
+        })
+        if (disposed) {
+          await bridge.close().catch(() => {})
+          return status()
+        }
+        try {
+          const written = writeBridgeDiscovery({
+            dir,
+            transport: PRIVATE_TRANSPORT,
+            pid,
+            socketPath: bridge.socketPath,
+            sessionId: bridge.sessionId ?? sessionId,
+            token,
+            startedAt,
+            expiresAt: bridge.expiresAt ?? expiresAt,
+            uid: bridge.uid ?? undefined,
+            sid: bridge.sid ?? undefined,
+            platform,
+            env,
+            getuid,
+            windowsAcl,
+            requireWindowsUserRoot,
+          })
+          if (disposed) {
+            removeBridgeDiscovery({ dir, pid, token, sessionId: bridge.sessionId ?? sessionId })
+            await bridge.close().catch(() => {})
+            return status()
+          }
+          if (suspension) bridge.suspendDesktop(suspension)
+          active = {
+            bridge,
+            port: null,
+            socketPath: bridge.socketPath,
+            sessionId: bridge.sessionId ?? sessionId,
+            startedAt,
+            expiresAt: bridge.expiresAt ?? expiresAt,
+            pid,
+            dir,
+            file: written.file,
+            token,
+          }
+          mode = 'discovery'
+          return status()
+        } catch (err) {
+          await bridge.close().catch(() => {})
+          throw err
+        }
+      }
       const bridge = await start({
         port: 0,
         token,
@@ -932,10 +1513,16 @@ export function createBridgeController({
     active = null
     mode = 'off'
     if (!current) return
+    current.bridge.disposeSync?.()
     void current.bridge.close()
     onRevoke?.()
     if (currentMode === 'discovery') {
-      removeBridgeDiscovery({ dir: current.dir, pid: current.pid, token: current.token })
+      removeBridgeDiscovery({
+        dir: current.dir,
+        pid: current.pid,
+        token: current.token,
+        sessionId: current.sessionId,
+      })
     }
   }
 

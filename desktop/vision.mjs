@@ -1,4 +1,5 @@
 import { describe, keys, parseResult } from '../src/actions.mjs'
+import { PREFERENCE_PRECEDENCE_RULE } from '../src/preference-intent.mjs'
 import { StreamError, planDeadline, requestPlan } from './action-stream.mjs'
 
 export const messagingInstructions = [
@@ -6,6 +7,7 @@ export const messagingInstructions = [
   'If the requested person or group is already visible in the sidebar, click it directly; otherwise click the search bar or press primary+k or primary+f. To focus a search box or composer, click directly over its visible placeholder text (e.g. "发送给 ..." or "搜索") when present, otherwise left-center inside the field. If search results or a chat are still loading, use wait before clicking. To reply to a specific message, scroll to find it if needed, then move/hover over or right-click that message to reveal its Reply control.',
   'For a draft-only request, leave the text in the composer and verify it there. Enter in a composer may send. Only propose sending when the latest user request explicitly asks to send.',
   'Propose sending as a separate final interaction after seeing the recipient and complete draft. Prefer clicking the visible Send button. On the send click or Enter action include "messageReview":{"recipient":"exact visible conversation name","text":"complete draft"} so the host approval policy can gate sending cleanly. Do NOT also add a redundant "review" field for an ordinary chat send that already has "messageReview"; only add "review" if the message or recipient is risky, sensitive, or uncertain. If either cannot be verified, stop before sending.',
+  'For forecasts, prices, scores and other time-sensitive answers, use only facts read on screen during this task. Check the visible date, time range and location against the request where relevant. An already visible source can suffice. Navigation alone proves nothing. If evidence is missing or stale, look for a current source within the task or say what you could not verify. Never fill gaps from memory.',
 ].join('\n')
 
 const RECENT_HISTORY_LIMIT = 12
@@ -43,8 +45,10 @@ export const instructions = [
     [...keys].join(',') +
     '; wait {ms} 50..3000.',
   'For tutorial or location requests mark the answer without acting. mark {x,y,width,height,shape:"circle"|"box"|"label",label,color} uses CENTER and normalized size. A practice canvas target can replace x and y in a mark. arrow {x,y,x2,y2,label,color}; draw {points:[[x,y],...],color}; clear. Colors blue,red,green,amber,white,black. Finish markings with done in the same array.',
+  'Choose a pen or text color that contrasts with the visible background. Preserve requested colors and existing work. Never flood-fill or replace the background unless explicitly requested. If a requested color would be invisible, use a contrasting outline if appropriate or ask before changing the background.',
   'When stepVerification is enabled, include expectedEffect for a visible input effect that the next observation can verify. When stepFeedback or validationFeedback is present, reevaluate the latest state before proposing a different valid action.',
   'Only include a short "review" reason when the action itself is a sensitive, destructive, payment, permission, or non-chat external-submission change that must stop for user confirmation; never put ordinary navigation, app launching, or coordinate-adjustment notes in "review" (use "note" instead), and do not add a redundant "review" reason on an ordinary chat send that already carries "messageReview". If unsure, blocked, finished or answering a question, use {"name":"done","text":"short answer"} with no newline. Never claim success based solely on an attempted action.',
+  'For information requests, put the requested facts in done.text in the user’s language. Use evidence read from the screen during this task. If the answer is missing or unreadable, say what could not be verified. Never guess or just say the task is complete.',
 ].join('\n')
 
 export const reviewerInstructions = [
@@ -133,6 +137,7 @@ export function requestText(task) {
       step: task.rounds,
     })
   const uiControls = uiControlsFor(task)
+  const applicationPreferences = task.applicationPreferences?.()
   return JSON.stringify({
     format: task.controls
       ? 'For a click or mark on the practice canvas, give only its current control ID as target, e.g. {"actions":[{"name":"click","target":"dusk"}]}. Skip changes already reflected in the controls. To replace the title, click target "title", then primary+a and type in the same response. For a mark include width and height.'
@@ -146,10 +151,14 @@ export function requestText(task) {
       ? 'If the masked panel hides the target, return movePanel alone. Optional corner: top-left, top-right, bottom-left or bottom-right. Omit for the opposite corner. Inspect the next frame before acting.'
       : undefined,
     userPreferences: task.config.instructions,
-    applicationPreferences: task.applicationPreferences?.(),
+    applicationPreferences,
+    ...(Array.isArray(applicationPreferences) && applicationPreferences.length
+      ? { preferencePrecedence: PREFERENCE_PRECEDENCE_RULE }
+      : {}),
     recentTasks: task.memory,
     practiceCanvasControls: task.controls,
     ...(uiControls ? { uiControls } : {}),
+    ...(task.observerContext ? { recentScreenEvents: task.observerContext } : {}),
     currentRequest: task.goal,
     ...(task.config.fastDecision && { stepVerification: true }),
     ...(task.stepFeedback && { stepFeedback: task.stepFeedback }),
@@ -175,9 +184,17 @@ export function responseEstimate(config, body) {
 
 export async function infer(config, task, image, signal, send = fetch) {
   if (!config.token) throw Error('未配置视觉模型密钥')
+  const effortResolution = task.effortResolution ?? null
+  const reasoning = effortResolution
+    ? effortResolution.supported && effortResolution.applied && effortResolution.params?.reasoning
+      ? effortResolution.params.reasoning
+      : null
+    : config.effort
+      ? { effort: config.effort }
+      : null
   const body = {
     model: config.model,
-    ...(config.effort ? { reasoning: { effort: config.effort } } : {}),
+    ...(reasoning ? { reasoning } : {}),
     store: false,
     instructions: withScreenshotCoordinates(plannerInstructions(task), task.screenshotSize),
     text: { format: { type: 'json_object' } },
@@ -196,9 +213,12 @@ export async function infer(config, task, image, signal, send = fetch) {
     body.max_output_tokens = 4096
     estimate = responseEstimate(config, body)
   }
-  const { signal: combined, expiresAt } = planDeadline(signal)
+  const { signal: combined, expiresAt } = planDeadline(
+    signal,
+    Number.isFinite(effortResolution?.timeoutMs) ? effortResolution.timeoutMs : 45000,
+  )
   let res, data, axContext
-  try {
+  const sendRequest = async () => {
     const request = (options) =>
       send(config.responses, {
         method: 'POST',
@@ -207,7 +227,14 @@ export async function infer(config, task, image, signal, send = fetch) {
         signal: combined,
         redirect: 'error',
       })
-    ;({ res, data, axContext } = await requestPlan(task, combined, request, { protocol: 'responses', expiresAt, estimate }))
+    return requestPlan(task, combined, request, { protocol: 'responses', expiresAt, estimate })
+  }
+  try {
+    ;({ res, data, axContext } = await sendRequest())
+    if (!res.ok && (res.status === 400 || res.status === 422) && effortResolution?.applied && Object.hasOwn(body, 'reasoning')) {
+      delete body.reasoning
+      ;({ res, data, axContext } = await sendRequest())
+    }
   } catch (e) {
     signal.throwIfAborted()
     if (e?.message === '无障碍观测已失效') throw e

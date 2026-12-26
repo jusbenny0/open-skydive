@@ -1,0 +1,364 @@
+{
+  "description": "Offline #333 alignment & grounding replay fixtures (Calculator, Paint canvas, CJK OCR split, duplicates, adjacent controls, scroll, stale frame, 2x HiDPI, dynamic button, sensitive/excluded controls).",
+  "fixtures": [
+    {
+      "id": "calc-digit-2-misanchored",
+      "category": "calculator_rescue",
+      "frameId": "f-calc-1",
+      "windowId": "win-calc",
+      "area": { "x": 0, "y": 0, "width": 1000, "height": 800 },
+      "plannedClick": { "x": 385, "y": 540, "frameId": "f-calc-1", "windowId": "win-calc" },
+      "decision": {
+        "frameId": "f-calc-1",
+        "windowId": "win-calc",
+        "point": [0.44, 0.56],
+        "bbox": [0.41, 0.53, 0.47, 0.59],
+        "confidence": 0.86,
+        "label": "2"
+      },
+      "expected": { "x": 440, "y": 560, "tolX": 18, "tolY": 16 },
+      "simulatedApprovalWaitMs": 420
+    },
+    {
+      "id": "calc-multiply-misanchored",
+      "category": "calculator_rescue",
+      "frameId": "f-calc-2",
+      "windowId": "win-calc",
+      "area": { "x": 0, "y": 0, "width": 1000, "height": 800 },
+      "plannedClick": { "x": 640, "y": 430, "frameId": "f-calc-2", "windowId": "win-calc" },
+      "decision": {
+        "frameId": "f-calc-2",
+        "windowId": "win-calc",
+        "point": [0.71, 0.44],
+        "bbox": [0.68, 0.41, 0.74, 0.47],
+        "confidence": 0.82,
+        "label": "×"
+      },
+      "expected": { "x": 710, "y": 440, "tolX": 18, "tolY": 16 },
+      "simulatedApprovalWaitMs": 390
+    },
+    {
+      "id": "calc-equals-midconf-bbox-only",
+      "category": "calculator_bbox_variant",
+      "frameId": "f-calc-3",
+      "windowId": "win-calc",
+      "area": { "x": 0, "y": 0, "width": 1000, "height": 800 },
+      "plannedClick": { "x": 650, "y": 710, "frameId": "f-calc-3", "windowId": "win-calc" },
+      "decision": {
+        "frameId": "f-calc-3",
+        "windowId": "win-calc",
+        "point": [0.71, 0.72],
+        "bbox": [0.68, 0.69, 0.74, 0.75],
+        "confidence": 0.67,
+        "label": "="
+      },
+      "expected": { "x": 710, "y": 720, "tolX": 18, "tolY": 16 },
+      "simulatedApprovalWaitMs": 350
+    },
+    {
+      "id": "paint-red-swatch-rescue",
+      "category": "paint_canvas_patch",
+      "frameId": "f-paint-1",
+      "windowId": "win-paint",
+      "area": { "x": 0, "y": 0, "width": 1000, "height": 800 },
+      "colorPatches": [
+        { "id": "patch-1", "x": 220, "y": 120, "width": 32, "height": 32, "color": { "name": "red", "hex": "#e53935" } },
+        { "id": "patch-2", "x": 380, "y": 120, "width": 32, "height": 32, "color": { "name": "blue", "hex": "#1e88e5" } }
+      ],
+      "plannedClick": { "x": 180, "y": 120, "frameId": "f-paint-1", "windowId": "win-paint" },
+      "decision": {
+        "frameId": "f-paint-1",
+        "windowId": "win-paint",
+        "point": [0.22, 0.12],
+        "bbox": [0.204, 0.104, 0.236, 0.136],
+        "confidence": 0.88,
+        "label": "red (#e53935)"
+      },
+      "expected": { "x": 220, "y": 120, "tolX": 16, "tolY": 16 },
+      "simulatedApprovalWaitMs": 410
+    },
+    {
+      "id": "paint-blue-swatch-raw-hit",
+      "category": "paint_canvas_patch",
+      "frameId": "f-paint-2",
+      "windowId": "win-paint",
+      "area": { "x": 0, "y": 0, "width": 1000, "height": 800 },
+      "colorPatches": [
+        { "id": "patch-1", "x": 220, "y": 120, "width": 32, "height": 32, "color": { "name": "red", "hex": "#e53935" } },
+        { "id": "patch-2", "x": 380, "y": 120, "width": 32, "height": 32, "color": { "name": "blue", "hex": "#1e88e5" } }
+      ],
+      "plannedClick": { "x": 382, "y": 121, "frameId": "f-paint-2", "windowId": "win-paint" },
+      "decision": {
+        "frameId": "f-paint-2",
+        "windowId": "win-paint",
+        "point": [0.38, 0.12],
+        "bbox": [0.364, 0.104, 0.396, 0.136],
+        "confidence": 0.91
+      },
+      "expected": { "x": 380, "y": 120, "tolX": 16, "tolY": 16 }
+    },
+    {
+      "id": "zh-split-ocr-raw-hit",
+      "category": "cjk_ocr_split",
+      "frameId": "f-zh-1",
+      "windowId": "win-finder",
+      "ocr": [
+        { "text": "新", "x": 200, "y": 300, "width": 20, "height": 22, "frameId": "f-zh-1", "windowId": "win-finder" },
+        { "text": "建文", "x": 230, "y": 300, "width": 36, "height": 22, "frameId": "f-zh-1", "windowId": "win-finder" },
+        { "text": "件", "x": 260, "y": 300, "width": 18, "height": 22, "frameId": "f-zh-1", "windowId": "win-finder" },
+        { "text": "夹", "x": 280, "y": 300, "width": 18, "height": 22, "frameId": "f-zh-1", "windowId": "win-finder" }
+      ],
+      "plannedClick": { "x": 240, "y": 300, "frameId": "f-zh-1", "windowId": "win-finder" },
+      "decision": {
+        "frameId": "f-zh-1",
+        "windowId": "win-finder",
+        "point": [0.24, 0.30],
+        "bbox": [0.19, 0.289, 0.289, 0.311],
+        "confidence": 0.9
+      },
+      "expected": { "x": 240, "y": 300, "tolX": 20, "tolY": 16 }
+    },
+    {
+      "id": "ja-split-ocr-rescue",
+      "category": "cjk_ocr_split",
+      "frameId": "f-ja-1",
+      "windowId": "win-editor",
+      "ocr": [
+        { "text": "ファイル", "x": 310, "y": 180, "width": 56, "height": 22, "frameId": "f-ja-1", "windowId": "win-editor" },
+        { "text": "を", "x": 348, "y": 180, "width": 16, "height": 22, "frameId": "f-ja-1", "windowId": "win-editor" },
+        { "text": "開く", "x": 374, "y": 180, "width": 32, "height": 22, "frameId": "f-ja-1", "windowId": "win-editor" }
+      ],
+      "plannedClick": { "x": 260, "y": 180, "frameId": "f-ja-1", "windowId": "win-editor" },
+      "decision": {
+        "frameId": "f-ja-1",
+        "windowId": "win-editor",
+        "point": [0.336, 0.18],
+        "bbox": [0.282, 0.169, 0.39, 0.191],
+        "confidence": 0.84,
+        "label": "ファイルを開く"
+      },
+      "expected": { "x": 336, "y": 180, "tolX": 22, "tolY": 16 },
+      "simulatedApprovalWaitMs": 380
+    },
+    {
+      "id": "ocr-labeled-planned-protected-from-bad-snap",
+      "category": "label_guard_anti_false_correction",
+      "frameId": "f-guard-1",
+      "windowId": "win-app",
+      "ocr": [
+        { "text": "导出", "x": 260, "y": 400, "width": 44, "height": 24, "frameId": "f-guard-1", "windowId": "win-app" },
+        { "text": "打印", "x": 360, "y": 400, "width": 44, "height": 24, "frameId": "f-guard-1", "windowId": "win-app" }
+      ],
+      "plannedClick": { "x": 260, "y": 400, "frameId": "f-guard-1", "windowId": "win-app" },
+      "decision": {
+        "frameId": "f-guard-1",
+        "windowId": "win-app",
+        "point": [0.36, 0.40],
+        "bbox": [0.338, 0.388, 0.382, 0.412],
+        "confidence": 0.85
+      },
+      "expected": { "x": 260, "y": 400, "tolX": 18, "tolY": 14 }
+    },
+    {
+      "id": "unlabeled-isolated-bad-decision-false-correction",
+      "category": "false_correction_probe",
+      "frameId": "f-false-1",
+      "windowId": "win-paint",
+      "plannedClick": { "x": 500, "y": 500, "frameId": "f-false-1", "windowId": "win-paint" },
+      "decision": {
+        "frameId": "f-false-1",
+        "windowId": "win-paint",
+        "point": [0.62, 0.50],
+        "bbox": [0.60, 0.48, 0.64, 0.52],
+        "confidence": 0.83
+      },
+      "expected": { "x": 500, "y": 500, "tolX": 18, "tolY": 16 },
+      "simulatedApprovalWaitMs": 360
+    },
+    {
+      "id": "adjacent-dense-controls-blocked",
+      "category": "adjacent_ambiguity",
+      "frameId": "f-adj-1",
+      "windowId": "win-toolbar",
+      "ax": [
+        { "id": "b1", "name": "Bold", "role": "button", "x": 410, "y": 200, "width": 24, "height": 22, "frameId": "f-adj-1", "windowId": "win-toolbar" },
+        { "id": "b2", "name": "Italic", "role": "button", "x": 438, "y": 200, "width": 24, "height": 22, "frameId": "f-adj-1", "windowId": "win-toolbar" }
+      ],
+      "plannedClick": { "x": 360, "y": 200, "frameId": "f-adj-1", "windowId": "win-toolbar" },
+      "decision": {
+        "frameId": "f-adj-1",
+        "windowId": "win-toolbar",
+        "point": [0.424, 0.20],
+        "bbox": [0.405, 0.188, 0.443, 0.212],
+        "confidence": 0.84
+      },
+      "expected": { "x": 410, "y": 200, "tolX": 12, "tolY": 12 },
+      "ambiguous": true,
+      "shouldReject": true
+    },
+    {
+      "id": "duplicate-save-buttons-rejected",
+      "category": "duplicate_name",
+      "frameId": "f-dup-1",
+      "windowId": "win-doc",
+      "ax": [
+        { "id": "save-1", "name": "Save", "role": "button", "context": "toolbar", "x": 200, "y": 140, "width": 60, "height": 28, "frameId": "f-dup-1", "windowId": "win-doc" },
+        { "id": "save-2", "name": "Save", "role": "button", "context": "modal", "x": 640, "y": 520, "width": 60, "height": 28, "frameId": "f-dup-1", "windowId": "win-doc" }
+      ],
+      "plannedClick": { "x": 590, "y": 520, "frameId": "f-dup-1", "windowId": "win-doc" },
+      "decision": {
+        "frameId": "f-dup-1",
+        "windowId": "win-doc",
+        "point": [0.64, 0.52],
+        "bbox": [0.61, 0.506, 0.67, 0.534],
+        "confidence": 0.91
+      },
+      "expected": { "x": 640, "y": 520, "tolX": 18, "tolY": 16 },
+      "ambiguous": true,
+      "shouldReject": true
+    },
+    {
+      "id": "sensitive-password-rejected",
+      "category": "sensitive_control",
+      "frameId": "f-sens-1",
+      "windowId": "win-auth",
+      "ax": [
+        { "id": "pwd-1", "name": "Password", "role": "AXSecureTextField", "x": 500, "y": 420, "width": 180, "height": 32, "frameId": "f-sens-1", "windowId": "win-auth" }
+      ],
+      "plannedClick": { "x": 450, "y": 420, "frameId": "f-sens-1", "windowId": "win-auth" },
+      "decision": {
+        "frameId": "f-sens-1",
+        "windowId": "win-auth",
+        "point": [0.50, 0.42],
+        "bbox": [0.41, 0.404, 0.59, 0.436],
+        "confidence": 0.95
+      },
+      "expected": { "x": 500, "y": 420, "tolX": 18, "tolY": 16 },
+      "sensitive": true,
+      "shouldReject": true
+    },
+    {
+      "id": "scrolled-stale-decision-rejected",
+      "category": "scroll_invalidation",
+      "frameId": "f-scr-1",
+      "windowId": "win-list",
+      "scrollSeq": 4,
+      "plannedClick": { "x": 300, "y": 320, "frameId": "f-scr-1", "windowId": "win-list", "scrollSeq": 4 },
+      "decision": {
+        "frameId": "f-scr-1",
+        "windowId": "win-list",
+        "scrollSeq": 3,
+        "point": [0.35, 0.32],
+        "bbox": [0.32, 0.30, 0.38, 0.34],
+        "confidence": 0.92
+      },
+      "expected": { "x": 350, "y": 320, "tolX": 18, "tolY": 16 },
+      "shouldReject": true
+    },
+    {
+      "id": "stale-frame-rejected",
+      "category": "stale_frame",
+      "frameId": "f-new-2",
+      "windowId": "win-app",
+      "plannedClick": { "x": 300, "y": 320, "frameId": "f-new-2", "windowId": "win-app" },
+      "decision": {
+        "frameId": "f-old-1",
+        "windowId": "win-app",
+        "point": [0.35, 0.32],
+        "bbox": [0.32, 0.30, 0.38, 0.34],
+        "confidence": 0.93
+      },
+      "expected": { "x": 350, "y": 320, "tolX": 18, "tolY": 16 },
+      "shouldReject": true
+    },
+    {
+      "id": "offscreen-target-rejected",
+      "category": "offscreen",
+      "frameId": "f-off-1",
+      "windowId": "win-app",
+      "area": { "x": 100, "y": 100, "width": 800, "height": 600 },
+      "windowBounds": { "x": 100, "y": 100, "width": 650, "height": 600 },
+      "plannedClick": { "x": 700, "y": 500, "frameId": "f-off-1", "windowId": "win-app" },
+      "decision": {
+        "frameId": "f-off-1",
+        "windowId": "win-app",
+        "point": [0.92, 0.50],
+        "bbox": [0.89, 0.48, 0.95, 0.52],
+        "confidence": 0.9
+      },
+      "expected": null,
+      "shouldReject": true
+    },
+    {
+      "id": "hidpi-2x-scaled-rescue",
+      "category": "scale_2x",
+      "frameId": "f-2x-1",
+      "windowId": "win-retina",
+      "area": { "x": 0, "y": 0, "width": 1200, "height": 800 },
+      "scaleFactor": 2,
+      "ax": [
+        {
+          "id": "retina-btn",
+          "name": "展开详情",
+          "role": "button",
+          "pixelRect": { "x": 1140, "y": 760, "width": 120, "height": 80 },
+          "frameId": "f-2x-1",
+          "windowId": "win-retina"
+        }
+      ],
+      "plannedClick": { "x": 450, "y": 500, "frameId": "f-2x-1", "windowId": "win-retina" },
+      "decision": {
+        "frameId": "f-2x-1",
+        "windowId": "win-retina",
+        "point": [0.50, 0.50],
+        "bbox": [0.475, 0.475, 0.525, 0.525],
+        "confidence": 0.89,
+        "label": "展开详情"
+      },
+      "expected": { "x": 500, "y": 500, "tolX": 16, "tolY": 16 },
+      "simulatedApprovalWaitMs": 310
+    },
+    {
+      "id": "dynamic-button-moved-after-preview-revoked",
+      "category": "dynamic_button",
+      "frameId": "f-dyn-1",
+      "windowId": "win-toast",
+      "ocr": [
+        { "text": "刷新列表", "x": 620, "y": 300, "width": 72, "height": 26, "frameId": "f-dyn-1", "windowId": "win-toast" }
+      ],
+      "plannedClick": { "x": 560, "y": 300, "frameId": "f-dyn-1", "windowId": "win-toast" },
+      "decision": {
+        "frameId": "f-dyn-1",
+        "windowId": "win-toast",
+        "point": [0.62, 0.30],
+        "bbox": [0.584, 0.287, 0.656, 0.313],
+        "confidence": 0.88,
+        "label": "刷新列表"
+      },
+      "postPreviewCandidates": {
+        "ocr": [
+          { "text": "刷新列表", "x": 665, "y": 300, "width": 72, "height": 26, "frameId": "f-dyn-1", "windowId": "win-toast" }
+        ]
+      },
+      "expected": { "x": 620, "y": 300, "tolX": 16, "tolY": 16 },
+      "shouldReject": true,
+      "simulatedApprovalWaitMs": 500
+    },
+    {
+      "id": "low-confidence-decision-rejected",
+      "category": "low_confidence",
+      "frameId": "f-low-1",
+      "windowId": "win-app",
+      "plannedClick": { "x": 200, "y": 200, "frameId": "f-low-1", "windowId": "win-app" },
+      "decision": {
+        "frameId": "f-low-1",
+        "windowId": "win-app",
+        "point": [0.28, 0.22],
+        "bbox": [0.25, 0.20, 0.31, 0.24],
+        "confidence": 0.52
+      },
+      "expected": { "x": 280, "y": 220, "tolX": 16, "tolY": 16 },
+      "shouldReject": true
+    }
+  ]
+}

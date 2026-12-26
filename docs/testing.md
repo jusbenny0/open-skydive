@@ -35,7 +35,7 @@ Enabling `SKYDIVE_TEST_MODEL=1` for that test additionally sends the **entire vi
 
 ## Sharing a device report
 
-A report from a real device helps most in the issue that already tracks that platform or language, such as [Windows 10 and 11](https://github.com/Valen-Team/open-skydive/issues/144), [Bengali and Hindi](https://github.com/Valen-Team/open-skydive/issues/145), [packaged Linux on X11](https://github.com/Valen-Team/open-skydive/issues/195), [native Wayland](https://github.com/Valen-Team/open-skydive/issues/196) or [live interruptions](https://github.com/Valen-Team/open-skydive/issues/226). Copy the template below into a comment there and fill in what applies.
+A report from a real device helps most in the issue that already tracks that platform or language, such as [Windows 10 and 11](https://github.com/Valen-Team/open-skydive/issues/144), [Bengali and Hindi](https://github.com/Valen-Team/open-skydive/issues/145), [packaged Linux on X11](https://github.com/Valen-Team/open-skydive/issues/195), [native Wayland](https://github.com/Valen-Team/open-skydive/issues/196) or [live interruptions](https://github.com/Valen-Team/open-skydive/issues/226). Copy the template below into a comment there and fill in what applies. A [Chinese template](device-report.zh-CN.md) is also available.
 
 Write one report per test mode. A real device, simulated input and a mock transport measure different things, so keep their results in separate reports. Before posting, remove private screen content, names, API keys and microphone recordings. Describe what the screen showed in words instead.
 
@@ -114,6 +114,8 @@ node --test tests/live-follow-up.test.mjs tests/live-interruption.test.mjs tests
 node --test tests/recovery-editor.test.mjs tests/windows-input-verifier.test.mjs tests/ax-windows.test.mjs tests/session.test.mjs tests/voice-input-guard.test.mjs
 node tools/check-recovery-ui.mjs
 ```
+
+In a paused Live task, try “Use Active instead. Continue.” or “改成进行中，继续。” in one utterance. Check that only the new target comes up for review on a fresh frame. Try “Use Active instead. Continue?” as well. The task should stay paused, and a later “Continue” alone should never bring back Completed. If Gemini omits the final transcript marker for a valid correction, say “Continue” separately.
 
 These checks use simulated providers and controls. For native Windows checks on a disposable interactive desktop, see [UIA integration probes](windows-input-verifier.md#testing).
 

@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "dataSource": "simulated",
+  "note": "Deterministic synthetic fixtures for offline replay. Kept strictly separate from #226 real-device microphone captures.",
+  "scenarios": [
+    {
+      "id": "zh-repair-then-cancel",
+      "title": "中文改口后取消（含短停顿与单句取消）",
+      "kind": "continuous-flow",
+      "cases": [
+        {
+          "label": "segmented-repair-cancel",
+          "events": [
+            { "atMs": 0, "type": "onset", "onsetId": 1 },
+            { "atMs": 80, "type": "final", "text": "点击日落", "onsetId": 1 },
+            { "atMs": 320, "type": "onset", "onsetId": 2 },
+            { "atMs": 360, "type": "final", "text": "不对，改成松林", "onsetId": 2 },
+            { "atMs": 580, "type": "onset", "onsetId": 3 },
+            { "atMs": 620, "type": "final", "text": "还是算了", "onsetId": 3 }
+          ],
+          "expectedFinals": [],
+          "expectedCancels": 1,
+          "expectedPauses": 1
+        },
+        {
+          "label": "single-utterance-repair-cancel",
+          "events": [
+            { "atMs": 0, "type": "onset", "onsetId": 4 },
+            { "atMs": 40, "type": "final", "text": "把配色改成日落，不对，不用了", "onsetId": 4 }
+          ],
+          "expectedFinals": [],
+          "expectedCancels": 1,
+          "expectedPauses": 1
+        }
+      ]
+    },
+    {
+      "id": "en-correction",
+      "title": "英文短停顿与口语纠错",
+      "kind": "continuous-flow",
+      "cases": [
+        {
+          "label": "short-pause-actually",
+          "events": [
+            { "atMs": 0, "type": "onset", "onsetId": 1 },
+            { "atMs": 50, "type": "final", "text": "Click Sunset", "onsetId": 1 },
+            { "atMs": 320, "type": "onset", "onsetId": 2 },
+            { "atMs": 360, "type": "final", "text": "actually click Inbox", "onsetId": 2 },
+            { "atMs": 900, "type": "tick" }
+          ],
+          "expectedFinals": ["click Inbox"],
+          "expectedCancels": 0,
+          "expectedPauses": 1
+        },
+        {
+          "label": "i-mean-single-utterance",
+          "events": [
+            { "atMs": 0, "type": "onset", "onsetId": 3 },
+            { "atMs": 40, "type": "final", "text": "Click Sunset, I mean click Forest", "onsetId": 3 },
+            { "atMs": 600, "type": "tick" }
+          ],
+          "expectedFinals": ["click Forest"],
+          "expectedCancels": 0,
+          "expectedPauses": 1
+        }
+      ]
+    },
+    {
+      "id": "device-unplugged",
+      "title": "设备被拔时立即撤回就绪态并丢弃半句",
+      "kind": "device-lifecycle"
+    },
+    {
+      "id": "bluetooth-delayed-and-reconnect",
+      "title": "蓝牙设备迟启（静音/全零帧）与断开后自动重连",
+      "kind": "device-lifecycle"
+    },
+    {
+      "id": "tts-echo",
+      "title": "TTS 回声抑制与显式停止打断",
+      "kind": "echo-suppression",
+      "spoken": ["请确认发送消息", "Review the action"],
+      "heard": [
+        { "text": "请确认发送消息", "expect": "suppressed" },
+        { "text": "Review the action", "expect": "suppressed" },
+        { "text": "停止", "expect": "stop" }
+      ]
+    },
+    {
+      "id": "duplicate-trailing-packet",
+      "title": "重复尾包与静音/噪声尾音抑制（仅发送一次稳定 final）",
+      "kind": "pool-and-gate",
+      "transcripts": ["点击收藏", "点击收藏。", "...", "[BLANK_AUDIO]", "嗯"],
+      "expectedFinals": ["点击收藏"]
+    },
+    {
+      "id": "zero-audio-tracks",
+      "title": "零声轨拒绝/回退与全零 PCM 流告警",
+      "kind": "zero-track"
+    },
+    {
+      "id": "silence-and-noise-tail",
+      "title": "稳态底噪、瞬态尖峰与真实语音尾音区分",
+      "kind": "noise-gate"
+    }
+  ]
+}

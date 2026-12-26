@@ -601,6 +601,6 @@ test('desktop/main.mjs keeps TTS off by default, guards suspend/resume, avoids c
   assert.match(main, /function suspendCaptureAndBridge\([^\n]*\n(?:  [^\n]*\n)*?  dispose\(\)/)
   assert.match(main, /function dispose\([^\n]*\n[^}]*stopMic\('dispose'\)[^}]*speech\.close\(\)/)
   assert.match(main, /function stopMic\([^\n]*\n[^}]*stopSpeaking\(reason\)/)
-  assert.match(main, /powerMonitor\.on\('resume'[\s\S]*?warmSpeech\(\)/)
+  assert.match(main, /powerMonitor\.on\('resume'[\s\S]*?(?:warmSpeech|wakeWarmup\.wake)\(\)/)
   assert.match(main, /if \(tts\.isGatingMic\(\)\) return/)
 })

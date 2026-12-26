@@ -143,6 +143,7 @@ irm https://raw.githubusercontent.com/Valen-Team/open-skydive/main/scripts/insta
 - **本地视觉模型**　在本机用 Ollama 或 LM Studio 运行视觉模型，选择**单脑**，关闭云端功能。共享前确认服务确实运行在自己的电脑上。
 - **云端视觉模型**　通过 Codex 登录 ChatGPT，或使用服务商的 API 密钥。所选服务商可能收到选区截图、指令、近期操作和转写片段，受账号额度或 API 计费规则限制。**双脑**默认还会把无标记截图和转写内容发给托管的 Valen 4B 复核。
 - **实时语音**　使用麦克风时，Gemini Live、OpenAI Realtime 和[千问实时会话](#qwen-live)会分别向 Google、OpenAI、阿里云发送音频。共享画面需要单独授权。
+- **源码版隐私与本机工具（从源码运行）**　当前源码新增按应用隐私名单（`allow` / `observe-only` / `exclude`）与敏感窗口遮挡（同步拦截截图、辅助功能、OCR、选区和 MCP 桥接）、可选独立 Python 虚拟环境本机文档工具（原件只读留在本机，写入先预览再另存副本）、按接收方绑定的全局/应用偏好、本机日历与提醒事项抽取（macOS EventKit 按需授权或全平台导出 `.ics`），以及默认走本机私有 IPC（Unix socket / 命名管道）的 MCP 桥接。详见[源码版数据去向、平台能力表与关闭方案](docs/getting-started.zh-CN.md#source-capabilities)。
 
 **确认输入前，先看光标在哪。** 框选能限制截图范围和指针目标，点击仍可能改变键盘焦点。**智能审批**可自动执行通过核验的低风险操作，[Turbo 还可以自动发送部分消息](docs/getting-started.zh-CN.md#approval)。
 
@@ -192,6 +193,8 @@ npm start
 node tools/doctor.mjs --json
 ```
 
+**v0.6.5 之后新增的能力**目前通过源码运行提供（`git clone` + `npm ci` + `npx install-electron` + `npm start`）：按应用隐私名单与敏感窗口遮挡、极简悬浮胶囊与步骤抽屉回执、可选原创桌面伙伴（Skywing）、命名快捷动作与填空卡、全局/应用偏好与语音记忆提议、一次性只教一步与只读读屏建议、连续语音设备切换与误唤醒抑制、模型推理档位选择与本机双脑调度、macOS 后台诊断与开发接口、Windows/Linux 隔离练习工作流、日历/提醒事项草稿、本机私有 IPC MCP 桥接、断点续传/可取消更新与脱敏诊断导出，以及可选本机 Excel/Word/PowerPoint/PDF 文档工具（`npm run document-runtime:check` / `npm run document-runtime:install`）。详见[源码版使用说明、平台能力表与关闭方案](docs/getting-started.zh-CN.md#source-capabilities)。
+
 <a id="mcp"></a>
 
 ### MCP 与编程助手
@@ -238,57 +241,23 @@ Open Skydive 是 [Valen Team](https://github.com/Valen-Team) 独立开发的 [Op
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-555555?style=flat&amp;labelColor=1E232C" alt="Apache 2.0"></a>
 </p>
 
-### 贡献者
-
-感谢每一位为 Open Skydive 编写代码、完善文档和测试桌面操作的朋友！[查看全部贡献者](https://github.com/Valen-Team/open-skydive/graphs/contributors)
+<a id="贡献者"></a>
+<a href="https://github.com/Valen-Team/open-skydive/graphs/contributors">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Valen-Team/open-skydive/contributor-cards/contributors-zh-dark.svg">
+    <img src="https://raw.githubusercontent.com/Valen-Team/open-skydive/contributor-cards/contributors-zh-light.svg" width="1080" alt="Open Skydive 贡献者">
+  </picture>
+</a>
 
 <details>
-<summary>查看贡献者头像</summary>
+<summary>贡献者主页</summary>
 
-<table>
-  <tr>
-    <td align="center"><a href="https://github.com/Liuziyu77"><img src="https://github.com/Liuziyu77.png?size=128" width="64" height="64" alt="Liuziyu77"><br><sub><b>Liuziyu77</b></sub></a></td>
-    <td align="center"><a href="https://github.com/SYuan03"><img src="https://github.com/SYuan03.png?size=128" width="64" height="64" alt="SYuan03"><br><sub><b>SYuan03</b></sub></a></td>
-    <td align="center"><a href="https://github.com/yuhangzang"><img src="https://github.com/yuhangzang.png?size=128" width="64" height="64" alt="yuhangzang"><br><sub><b>yuhangzang</b></sub></a></td>
-    <td align="center"><a href="https://github.com/qiaowoo"><img src="https://github.com/qiaowoo.png?size=128" width="64" height="64" alt="qiaowoo"><br><sub><b>qiaowoo</b></sub></a></td>
-    <td align="center"><a href="https://github.com/caseclose"><img src="https://github.com/caseclose.png?size=128" width="64" height="64" alt="caseclose"><br><sub><b>caseclose</b></sub></a></td>
-    <td align="center"><a href="https://github.com/FreeCodeBaby"><img src="https://github.com/FreeCodeBaby.png?size=128" width="64" height="64" alt="FreeCodeBaby"><br><sub><b>FreeCodeBaby</b></sub></a></td>
-    <td align="center"><a href="https://github.com/nickhuuu"><img src="https://github.com/nickhuuu.png?size=128" width="64" height="64" alt="nickhuuu"><br><sub><b>nickhuuu</b></sub></a></td>
-  </tr>
-  <tr>
-    <td align="center"><a href="https://github.com/wenkangwei"><img src="https://github.com/wenkangwei.png?size=128" width="64" height="64" alt="wenkangwei"><br><sub><b>wenkangwei</b></sub></a></td>
-    <td align="center"><a href="https://github.com/yumestk"><img src="https://github.com/yumestk.png?size=128" width="64" height="64" alt="yumestk"><br><sub><b>yumestk</b></sub></a></td>
-    <td align="center"><a href="https://github.com/brixtonpham"><img src="https://github.com/brixtonpham.png?size=128" width="64" height="64" alt="brixtonpham"><br><sub><b>brixtonpham</b></sub></a></td>
-    <td align="center"><a href="https://github.com/Yihao-Xu-777"><img src="https://github.com/Yihao-Xu-777.png?size=128" width="64" height="64" alt="Yihao-Xu-777"><br><sub><b>Yihao-Xu-777</b></sub></a></td>
-    <td align="center"><a href="https://github.com/o0stinger0o"><img src="https://github.com/o0stinger0o.png?size=128" width="64" height="64" alt="o0stinger0o"><br><sub><b>o0stinger0o</b></sub></a></td>
-    <td align="center"><a href="https://github.com/cbbtoagi"><img src="https://github.com/cbbtoagi.png?size=128" width="64" height="64" alt="cbbtoagi"><br><sub><b>cbbtoagi</b></sub></a></td>
-    <td align="center"><a href="https://github.com/Aaryanxvi"><img src="https://github.com/Aaryanxvi.png?size=128" width="64" height="64" alt="Aaryanxvi"><br><sub><b>Aaryanxvi</b></sub></a></td>
-  </tr>
-  <tr>
-    <td align="center"><a href="https://github.com/hailong-oki"><img src="https://github.com/hailong-oki.png?size=128" width="64" height="64" alt="hailong-oki"><br><sub><b>hailong-oki</b></sub></a></td>
-    <td align="center"><a href="https://github.com/jigs1188"><img src="https://github.com/jigs1188.png?size=128" width="64" height="64" alt="jigs1188"><br><sub><b>jigs1188</b></sub></a></td>
-    <td align="center"><a href="https://github.com/ARG-NILLS"><img src="https://github.com/ARG-NILLS.png?size=128" width="64" height="64" alt="ARG-NILLS"><br><sub><b>ARG-NILLS</b></sub></a></td>
-    <td align="center"><a href="https://github.com/bartoopl"><img src="https://github.com/bartoopl.png?size=128" width="64" height="64" alt="bartoopl"><br><sub><b>bartoopl</b></sub></a></td>
-    <td align="center"><a href="https://github.com/xjackzenvey"><img src="https://github.com/xjackzenvey.png?size=128" width="64" height="64" alt="xjackzenvey"><br><sub><b>xjackzenvey</b></sub></a></td>
-    <td align="center"><a href="https://github.com/AmeyaP25"><img src="https://github.com/AmeyaP25.png?size=128" width="64" height="64" alt="AmeyaP25"><br><sub><b>AmeyaP25</b></sub></a></td>
-    <td align="center"><a href="https://github.com/lliooly"><img src="https://github.com/lliooly.png?size=128" width="64" height="64" alt="lliooly"><br><sub><b>lliooly</b></sub></a></td>
-  </tr>
-  <tr>
-    <td align="center"><a href="https://github.com/CHiSwsz"><img src="https://github.com/CHiSwsz.png?size=128" width="64" height="64" alt="CHiSwsz"><br><sub><b>CHiSwsz</b></sub></a></td>
-    <td align="center"><a href="https://github.com/raysun0501"><img src="https://github.com/raysun0501.png?size=128" width="64" height="64" alt="raysun0501"><br><sub><b>raysun0501</b></sub></a></td>
-    <td align="center"><a href="https://github.com/jusbenny0"><img src="https://github.com/jusbenny0.png?size=128" width="64" height="64" alt="jusbenny0"><br><sub><b>jusbenny0</b></sub></a></td>
-    <td align="center"><a href="https://github.com/abddba1313-art"><img src="https://github.com/abddba1313-art.png?size=128" width="64" height="64" alt="abddba1313-art"><br><sub><b>abddba1313-art</b></sub></a></td>
-    <td align="center"><a href="https://github.com/fazal-bhinder"><img src="https://github.com/fazal-bhinder.png?size=128" width="64" height="64" alt="fazal-bhinder"><br><sub><b>fazal-bhinder</b></sub></a></td>
-    <td align="center"><a href="https://github.com/jay23606"><img src="https://github.com/jay23606.png?size=128" width="64" height="64" alt="jay23606"><br><sub><b>jay23606</b></sub></a></td>
-    <td align="center"><a href="https://github.com/AbhijitK20"><img src="https://github.com/AbhijitK20.png?size=128" width="64" height="64" alt="AbhijitK20"><br><sub><b>AbhijitK20</b></sub></a></td>
-  </tr>
-  <tr>
-    <td align="center"><a href="https://github.com/Abdullah-5603"><img src="https://github.com/Abdullah-5603.png?size=128" width="64" height="64" alt="Abdullah-5603"><br><sub><b>Abdullah-5603</b></sub></a></td>
-    <td align="center"><a href="https://github.com/Torch4084"><img src="https://github.com/Torch4084.png?size=128" width="64" height="64" alt="Torch4084"><br><sub><b>Torch4084</b></sub></a></td>
-    <td align="center"><a href="https://github.com/layneyu"><img src="https://github.com/layneyu.png?size=128" width="64" height="64" alt="layneyu"><br><sub><b>layneyu</b></sub></a></td>
-    <td align="center"><a href="https://github.com/Gamedirection"><img src="https://github.com/Gamedirection.png?size=128" width="64" height="64" alt="Gamedirection"><br><sub><b>Gamedirection</b></sub></a></td>
-    <td align="center"><a href="https://github.com/SVolsa"><img src="https://github.com/SVolsa.png?size=128" width="64" height="64" alt="SVolsa"><br><sub><b>SVolsa</b></sub></a></td>
-  </tr>
-</table>
+[查看实时更新的完整名单](https://github.com/Valen-Team/open-skydive/tree/contributor-cards)
+
+<!-- profiles:start -->
+
+[@Liuziyu77](https://github.com/Liuziyu77) · [@SYuan03](https://github.com/SYuan03) · [@yuhangzang](https://github.com/yuhangzang) · [@qiaowoo](https://github.com/qiaowoo) · [@caseclose](https://github.com/caseclose) · [@FreeCodeBaby](https://github.com/FreeCodeBaby) · [@nickhuuu](https://github.com/nickhuuu) · [@wenkangwei](https://github.com/wenkangwei) · [@yumestk](https://github.com/yumestk) · [@brixtonpham](https://github.com/brixtonpham) · [@Yihao-Xu-777](https://github.com/Yihao-Xu-777) · [@o0stinger0o](https://github.com/o0stinger0o) · [@cbbtoagi](https://github.com/cbbtoagi) · [@Aaryanxvi](https://github.com/Aaryanxvi) · [@hailong-oki](https://github.com/hailong-oki) · [@jigs1188](https://github.com/jigs1188) · [@ARG-NILLS](https://github.com/ARG-NILLS) · [@bartoopl](https://github.com/bartoopl) · [@xjackzenvey](https://github.com/xjackzenvey) · [@AmeyaP25](https://github.com/AmeyaP25) · [@lliooly](https://github.com/lliooly) · [@CHiSwsz](https://github.com/CHiSwsz) · [@raysun0501](https://github.com/raysun0501) · [@jusbenny0](https://github.com/jusbenny0) · [@abddba1313-art](https://github.com/abddba1313-art) · [@fazal-bhinder](https://github.com/fazal-bhinder) · [@jay23606](https://github.com/jay23606) · [@AbhijitK20](https://github.com/AbhijitK20) · [@Abdullah-5603](https://github.com/Abdullah-5603) · [@Torch4084](https://github.com/Torch4084) · [@layneyu](https://github.com/layneyu) · [@Gamedirection](https://github.com/Gamedirection) · [@SVolsa](https://github.com/SVolsa) · [@nabeelbaghoor](https://github.com/nabeelbaghoor) · [@JayChauhan2](https://github.com/JayChauhan2) · [@pabbl](https://github.com/pabbl)
+
+<!-- profiles:end -->
 
 </details>

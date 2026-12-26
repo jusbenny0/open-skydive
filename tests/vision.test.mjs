@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { loadConfig, modelMenu, selectModel } from '../desktop/config.mjs'
-import { infer, requestText } from '../desktop/vision.mjs'
+import { infer, instructions, requestText } from '../desktop/vision.mjs'
 import { createAxContext, isAxClick, resolveAxBinding } from '../src/actions.mjs'
 import { defaults } from '../src/session.mjs'
 
@@ -10,6 +10,16 @@ const config = loadConfig('/no-such-env', {
   BASE_URL: 'http://localhost:6000/v1/',
   AUTH_TOKEN: 'proxy-only',
   OPENAI_API_KEY: 'other-key',
+})
+
+test('time-sensitive answers require on-screen evidence even after navigation', async () => {
+  const { plannerInstructions } = await import('../desktop/vision.mjs')
+  const prompt = plannerInstructions(task)
+  assert.match(prompt, /facts read on screen during this task/)
+  assert.match(prompt, /date, time range and location against the request/)
+  assert.match(prompt, /already visible source can suffice/)
+  assert.match(prompt, /missing or stale.*say what you could not verify.*Never fill gaps from memory/)
+  assert.doesNotMatch(prompt, /uiControls/)
 })
 
 test('provider URLs, store policy and separate credentials', async () => {
@@ -254,8 +264,12 @@ test('requestText keeps short history verbatim and compacts long histories clean
   assert.equal(goalReq.earlierActionsSummary, undefined)
 })
 
-test('planner instructions restrict review reasons to sensitive changes and steer retry notes to note', async () => {
-  const { instructions } = await import('../desktop/vision.mjs')
+test('planner preserves the background and reports only observed facts', () => {
+  assert.match(instructions, /Never flood-fill or replace the background unless explicitly requested/)
+  assert.match(instructions, /requested facts in done\.text.*evidence read from the screen during this task/)
+})
+
+test('planner instructions restrict review reasons to sensitive changes and steer retry notes to note', () => {
   assert.match(instructions, /Only include a short "review" reason/)
   assert.match(instructions, /coordinate-adjustment notes in "review" \(use "note" instead\)/)
 })

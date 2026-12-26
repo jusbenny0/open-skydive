@@ -19,7 +19,7 @@ test('quiet microphone startup yields at most one real stride before the first s
 
 test('only explicit fast mode shortens trailing silence', () => {
   assert.equal(endpointSilence('fast'), 0.4)
-  for (const mode of [undefined, 'normal', 'slow', 'unknown']) assert.equal(endpointSilence(mode), 0.55)
+  for (const mode of [undefined, 'normal', 'slow', 'unknown']) assert.equal(endpointSilence(mode), 0.9)
 })
 
 test('offline replay decodes each file once and compares PCM consumed at matching endpoints', () => {
@@ -40,7 +40,7 @@ test('offline replay decodes each file once and compares PCM consumed at matchin
         push(frame) {
           assert.equal(frame.length, 320)
           if (frame[0]) onText('点击', false)
-          else if (++silence === (speed === 'fast' ? 20 : 28)) onText('点击', true)
+          else if (++silence === (speed === 'fast' ? 20 : 45)) onText('点击', true)
         },
       }
     },
@@ -49,16 +49,16 @@ test('offline replay decodes each file once and compares PCM consumed at matchin
   assert.deepEqual(created, ['normal', 'fast'])
   assert.deepEqual(
     report.initialization.map((r) => r.silenceMs),
-    [550, 400],
+    [900, 400],
   )
   assert.ok(report.initialization.every((r) => r.initMs >= 0))
   assert.equal(report.frameMs, 20)
   assert.equal(report.appendedSilenceMs, 2000)
-  assert.deepEqual(report.files[0].normal.finals, [{ text: '点击', pcmSamples: 9600, pcmMs: 600 }])
+  assert.deepEqual(report.files[0].normal.finals, [{ text: '点击', pcmSamples: 15040, pcmMs: 940 }])
   assert.deepEqual(report.files[1].fast.finals, [{ text: '点击', pcmSamples: 8000, pcmMs: 500 }])
   assert.deepEqual(
     report.files.map((r) => r.firstEndpointSavedPcmMs),
-    [160, 160],
+    [500, 500],
   )
 })
 
@@ -93,6 +93,7 @@ test('missing, unfinished or split commands do not count as a speedup', () => {
 test('only a dangling repair during speech can defer a continuous endpoint, for a bounded interval', () => {
   for (const text of ['Click Reports actually', '点击日落，然后点击森林，改为', '点击日落，不对']) {
     assert(pendingRepair(text, 0, 0))
+    assert(pendingRepair(text, 6399, 0))
     assert(!pendingRepair(text, 6400, 0))
     assert(!pendingRepair(text, 0, 5))
   }

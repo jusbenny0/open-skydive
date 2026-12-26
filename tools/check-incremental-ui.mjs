@@ -64,6 +64,14 @@ export async function checkIncrementalUI(browser, origin, lang) {
           return true
         }
         export function endMic() { mockMicRun++; window.micStops = (window.micStops || 0) + 1 }
+        export function watchMicrophones(onChange) {
+          const handler = () => void listMicrophones().then((list) => onChange?.(list))
+          navigator.mediaDevices?.addEventListener?.('devicechange', handler)
+          return () => navigator.mediaDevices?.removeEventListener?.('devicechange', handler)
+        }
+        export function mountMicStatus(root) {
+          return { update() {}, dispose() { if (root) root.textContent = '' } }
+        }
       `,
     }),
   )
@@ -682,7 +690,42 @@ export async function checkIncrementalUI(browser, origin, lang) {
       },
     }
   }, { doctorReport, speechPacks })
-  const $ = (id) => page.locator('#' + id)
+  async function revealSettingsTabFor(id) {
+    const tab = await page.evaluate((elId) => {
+      const settings = document.getElementById('settings')
+      if (!settings || settings.hidden) return null
+      const el = document.getElementById(elId)
+      const panel = el?.closest?.('.settingsGroup[data-settings-panel]')
+      if (!panel || !panel.hidden) return null
+      return panel.dataset.settingsPanel || null
+    }, id)
+    if (tab) {
+      const tabBtn = page.locator(`#settingsTabs [data-settings-tab="${tab}"]`)
+      if (await tabBtn.isVisible()) await tabBtn.click()
+    }
+  }
+  const TAB_TRIGGER_OPS = new Set([
+    'click', 'check', 'uncheck', 'selectOption', 'fill', 'isVisible', 'isHidden',
+    'innerText', 'textContent', 'waitFor', 'press', 'focus',
+  ])
+  const wrapLocator = (id, loc) =>
+    new Proxy(loc, {
+      get(target, prop) {
+        if (prop === 'locator') {
+          return (...args) => wrapLocator(id, target.locator(...args))
+        }
+        const value = Reflect.get(target, prop, target)
+        if (typeof value !== 'function') return value
+        if (TAB_TRIGGER_OPS.has(prop)) {
+          return async (...args) => {
+            await revealSettingsTabFor(id)
+            return value.apply(target, args)
+          }
+        }
+        return value.bind(target)
+      },
+    })
+  const $ = (id) => wrapLocator(id, page.locator('#' + id))
   const emit = (op, data) => page.evaluate(([op, data]) => window.receive(op, data), [op, data])
   const url = origin + '/ui/index.html?lang=' + lang
   async function desktopOptions() {
@@ -1025,7 +1068,10 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await emit('voiceToggle')
   assert(
     await page.evaluate(() => window.calls.every((op) =>
-      ['boot', 'anchors', 'pause', 'installVoice', 'importVoice', 'setSpeechPrefs', 'testMic', 'voiceTest', 'permissions', 'openSettings'].includes(op))),
+      [
+        'boot', 'anchors', 'pause', 'installVoice', 'importVoice', 'setSpeechPrefs', 'testMic', 'voiceTest', 'permissions', 'openSettings',
+        'appPolicyState', 'appPolicyApps', 'listUpdateSources', 'preferences', 'getModelEffortState', 'documentTools', 'quickActionList', 'companionState', 'companionClickThrough', 'capsuleStatus', 'privacyStatus',
+      ].includes(op))),
   )
   await $('launchStart').click()
   await page.waitForSelector('body.desktop')
@@ -1086,7 +1132,10 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await $('launchAskPolicy').selectOption('always')
   assert.equal(await $('launchAskPolicy').inputValue(), 'always')
   await $('quickCommand').fill('Tab')
-  assert(await page.evaluate(() => window.calls.every((op) => ['boot', 'anchors', 'layout'].includes(op))))
+  assert(await page.evaluate(() => window.calls.every((op) => [
+    'boot', 'anchors', 'layout', 'companionClickThrough', 'documentTools', 'listUpdateSources',
+    'quickActionList', 'appPolicyState', 'appPolicyApps', 'preferences', 'getModelEffortState',
+  ].includes(op))))
   await $('launchStart').click()
   await page.waitForFunction(() => window.calls.includes('submit'))
   assert.equal(await page.evaluate(() => window.applied.modelSlot), 'deepseek')
@@ -1241,10 +1290,16 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await page.waitForSelector('#mic[aria-pressed="true"]')
   // The mic opens before the recognizer finishes loading. Stay busy until it reports ready.
   assert.equal(await $('mic').getAttribute('aria-busy'), 'true')
-  assert.equal(await $('prompt').getAttribute('placeholder'), lang === 'en' ? 'Preparing speech…' : '正在准备语音…')
+  const staticPlaceholder = lang === 'en' ? 'Talk or type a request…' : '说出或输入你想做的事…'
+  assert.equal(await $('prompt').getAttribute('placeholder'), staticPlaceholder)
+  assert.equal(await $('prompt').getAttribute('data-status'), 'preparing')
+  assert.equal(await $('voiceTranscript').innerText(), lang === 'en' ? 'Preparing speech…' : '正在准备语音…')
+  assert.equal(await $('voiceTranscript').getAttribute('data-kind'), 'status')
   await emit('voiceReady')
   assert.equal(await $('mic').getAttribute('aria-busy'), 'false')
-  assert.equal(await $('prompt').getAttribute('placeholder'), lang === 'en' ? 'Listening…' : '正在聆听…')
+  assert.equal(await $('prompt').getAttribute('placeholder'), staticPlaceholder)
+  assert.equal(await $('prompt').getAttribute('data-status'), 'listening')
+  assert.equal(await $('voiceTranscript').innerText(), lang === 'en' ? 'Listening…' : '正在聆听…')
   await emit('transcript', { text: 'click Save', final: false })
   const stages = {
     following: lang === 'en' ? 'Listening for the next step' : '等待后半句',
@@ -1255,38 +1310,52 @@ export async function checkIncrementalUI(browser, origin, lang) {
     await emit('voiceStage', step)
     assert(await $('voiceStage').isVisible())
     if (stages[step]) assert.equal(await $('voiceStage').innerText(), stages[step])
-    assert.equal(await $('prompt').getAttribute('placeholder'), 'click Save')
+    assert.equal(await $('voiceTranscript').innerText(), 'click Save')
+    assert.equal(await $('voiceTranscript').getAttribute('data-kind'), 'partial')
+    assert.equal(await $('prompt').getAttribute('placeholder'), staticPlaceholder)
   }
   await emit('voiceStage', '')
   assert(await $('voiceStage').isHidden())
   const listening = lang === 'en' ? 'Listening…' : '正在聆听…'
   const retryHint = lang === 'en' ? 'Say that again, or type the full command.' : '请再说一遍，或输入完整指令'
   await emit('transcript', { text: '', final: true })
-  assert.equal(await $('prompt').getAttribute('placeholder'), listening)
+  assert.equal(await $('voiceTranscript').innerText(), listening)
+  assert.equal(await $('prompt').getAttribute('placeholder'), staticPlaceholder)
   await emit('transcript', { text: 'click Save', final: false })
   await emit('voiceStage', 'planning')
   await emit('voicePreview', hint)
-  assert.equal(await $('prompt').getAttribute('placeholder'), 'click Save')
+  assert.equal(await $('voiceTranscript').innerText(), 'click Save')
+  assert.equal(await $('prompt').getAttribute('placeholder'), staticPlaceholder)
   await emit('transcript', { text: 'click Save', final: true })
   assert(await $('voiceStage').isHidden())
   assert.equal(await previews.count(), 0)
-  assert.equal(await $('prompt').getAttribute('placeholder'), listening)
+  assert.equal(await $('voiceTranscript').innerText(), listening)
   await emit('voiceStage', 'planning')
   await emit('voicePreview', hint)
   await emit('transcript', { text: '请再说一遍，或输入完整指令', final: true, hint: true })
   assert(await $('voiceStage').isHidden())
   assert.equal(await previews.count(), 0)
-  assert.equal(await $('prompt').getAttribute('placeholder'), retryHint)
+  assert.equal(await $('voiceTranscript').innerText(), retryHint)
+  assert.equal(await $('voiceTranscript').getAttribute('data-kind'), 'hint')
+  assert.equal(await $('prompt').getAttribute('placeholder'), staticPlaceholder)
   await emit('transcript', { text: '', final: true, hint: true })
-  assert.equal(await $('prompt').getAttribute('placeholder'), listening)
+  assert.equal(await $('voiceTranscript').innerText(), listening)
   await emit('transcript', { text: '请再说一遍，或输入完整指令', final: true, hint: true })
   await emit('state', { phase: 'paused', text: 'Paused' })
-  assert.equal(await $('prompt').getAttribute('placeholder'), retryHint)
+  assert.equal(await $('voiceTranscript').innerText(), retryHint)
+  assert.equal(await $('prompt').getAttribute('placeholder'), lang === 'en' ? 'Type to steer…' : '输入新的指令以调整…')
+  await emit('state', { phase: 'paused', text: 'Paused', canRevise: true })
+  assert.equal(await $('voiceTranscript').innerText(), retryHint)
+  assert.equal(
+    await $('prompt').getAttribute('placeholder'),
+    lang === 'en' ? 'Ask about progress or decisions…' : '询问进度或原因…',
+  )
   await emit('state', { phase: 'idle' })
   await emit('transcript', { text: 'click Sunset', final: false })
-  assert.equal(await $('prompt').getAttribute('placeholder'), 'click Sunset')
+  assert.equal(await $('voiceTranscript').innerText(), 'click Sunset')
+  assert.equal(await $('prompt').getAttribute('placeholder'), staticPlaceholder)
   await emit('transcript', { text: '', final: true })
-  assert.equal(await $('prompt').getAttribute('placeholder'), listening)
+  assert.equal(await $('voiceTranscript').innerText(), listening)
   await emit('voicePreview', { name: 'clear' })
   await emit('voicePreview', mark)
   await emit('voicePreview', hint)
@@ -1296,10 +1365,16 @@ export async function checkIncrementalUI(browser, origin, lang) {
   assert.equal(await previews.count(), 0)
   assert.equal(await annotations.count(), 1)
   await $('prompt').fill('draft')
+  assert.equal(await $('prompt').getAttribute('data-has-draft'), 'true')
+  await emit('transcript', { text: 'click Sunset', final: false })
   await emit('voiceStage', 'planning')
   assert(await $('voiceStage').isHidden())
   assert.equal(await $('prompt').inputValue(), 'draft')
+  assert.equal(await $('voiceTranscript').innerText(), 'click Sunset')
+  await emit('transcript', { text: '', final: true })
+  assert.equal(await $('prompt').inputValue(), 'draft')
   await $('prompt').fill('')
+  assert.equal(await $('prompt').getAttribute('data-has-draft'), 'false')
   await emit('voicePreview', hint)
   await emit('state', { phase: 'review', id: 5, text: 'Check action', review: 'Confirm?' })
   await emit('voiceStage', 'located')
@@ -2575,7 +2650,7 @@ export async function checkIncrementalUI(browser, origin, lang) {
     ['start', 'commit'],
   )
 
-  // Fix #4: PTT incomplete-utterance discard preserves retryHint in #prompt placeholder after commit finishes.
+  // Fix #4: PTT incomplete-utterance discard preserves retryHint in #voiceTranscript after commit finishes without polluting #prompt.
   await page.evaluate(() => {
     window.pttCalls = []
     window.mockPttDiscardHint = true
@@ -2585,11 +2660,13 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await $('mic').dispatchEvent('pointerup', { button: 0, buttons: 0, pointerId: 11 })
   await page.waitForSelector('#mic[data-ptt="idle"]')
   assert.equal(
-    await $('prompt').getAttribute('placeholder'),
+    await $('voiceTranscript').innerText(),
     lang === 'en'
       ? 'Incomplete voice command discarded. Hold and say the full request.'
       : '语音指令不完整，未执行，请按住重新说完整指令',
   )
+  assert.equal(await $('voiceTranscript').getAttribute('data-kind'), 'hint')
+  assert.equal(await $('prompt').getAttribute('placeholder'), staticPlaceholder)
   await page.evaluate(() => {
     window.mockPttDiscardHint = false
   })

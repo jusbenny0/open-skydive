@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Open Skydive · Capsule State Preview</title>
+  <link rel="stylesheet" href="/ui/capsule.css">
+  <style>
+    :root {
+      font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      color: #172234;
+      background: #eef2f8;
+    }
+    body {
+      margin: 0;
+      padding: 20px;
+      display: grid;
+      gap: 18px;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      background: #ffffff;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1px solid #d7dee8;
+    }
+    .toolbar label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+    }
+    .stage-grid {
+      display: grid;
+      grid-template-columns: minmax(320px, 460px) 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    .interactive-box {
+      background: #dfe7f5;
+      border-radius: 16px;
+      padding: 18px;
+      min-height: 320px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+    }
+    .interactive-box[data-align='bottom'] {
+      justify-content: flex-end;
+    }
+    .mock-full-panel {
+      background: #ffffff;
+      border: 1px solid #d7dee8;
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .mock-full-panel[hidden] {
+      display: none;
+    }
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 14px;
+    }
+    .gallery-card {
+      background: #e4ebf7;
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .gallery-card h3 {
+      margin: 0;
+      font-size: 12px;
+      color: #4f5e76;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .log {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 10px 12px;
+      border-radius: 10px;
+      max-height: 150px;
+      overflow-y: auto;
+      margin: 0;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <label>State
+      <select id="ctrlState">
+        <option value="idle">idle · 待机</option>
+        <option value="listening">listening · 听写</option>
+        <option value="planning">planning · 规划</option>
+        <option value="running">running · 执行</option>
+        <option value="review">review · 待确认</option>
+        <option value="takeover">takeover · 用户接管</option>
+        <option value="done">done · 完成</option>
+        <option value="error">error · 失败</option>
+      </select>
+    </label>
+    <label>Lang
+      <select id="ctrlLang">
+        <option value="zh">zh</option>
+        <option value="en">en</option>
+        <option value="es">es</option>
+      </select>
+    </label>
+    <label>Theme
+      <select id="ctrlTheme">
+        <option value="light">light</option>
+        <option value="dark">dark</option>
+        <option value="auto">auto</option>
+      </select>
+    </label>
+    <label>Size
+      <select id="ctrlSize">
+        <option value="compact">compact</option>
+        <option value="standard" selected>standard</option>
+        <option value="large">large</option>
+      </select>
+    </label>
+    <label>Popover
+      <select id="ctrlPopover">
+        <option value="down">down</option>
+        <option value="up">up (bottom edge)</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="ctrlLong"> Long text</label>
+    <label><input type="checkbox" id="ctrlMotion"> Reduced motion</label>
+    <label><input type="checkbox" id="ctrlAdopt"> Reuse existing #review</label>
+    <button type="button" id="ctrlNarrow">Narrow to capsule</button>
+  </div>
+
+  <div class="stage-grid">
+    <div id="interactiveBox" class="interactive-box" data-align="top">
+      <div id="capsuleHost"></div>
+      <div id="mockFullPanel" class="mock-full-panel" hidden>
+        <strong>Existing Full Panel (#panel)</strong>
+        <div id="existingReviewHost">
+          <div id="review" class="existing-review">
+            <p id="why">Existing #review DOM reused inside capsule approval slot.</p>
+            <button type="button" id="deny">Cancel</button>
+            <button type="button" id="allow">Confirm</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <pre id="eventLog" class="log">Ready.</pre>
+    </div>
+  </div>
+
+  <section class="gallery" id="gallery"></section>
+
+  <script type="module">
+    import { CAPSULE_STATES, mountCapsule } from '/ui/capsule.mjs'
+
+    const LONG_TOKEN = 'https://example.invalid/' + 'segment-'.repeat(18) + 'end'
+    const LONG_COPY = {
+      zh: '这是一段很长的中文状态回复，用来验证胶囊气泡与按钮不会在极端长文本或超长连续链接下发生横向溢出：' + LONG_TOKEN,
+      en: 'This is a deliberately long status reply to verify that neither the capsule pill nor the reply bubble overflows horizontally with unbroken tokens: ' + LONG_TOKEN,
+      es: 'Esta es una respuesta extensa en español diseñada para comprobar que la cápsula, la burbuja de respuesta y los botones de confirmación nunca se desbordan horizontalmente: ' + LONG_TOKEN,
+    }
+
+    function sampleFor(state, lang, longText) {
+      const text = longText ? LONG_COPY[lang] : {
+        zh: '已定位到目标按钮并准备继续。',
+        en: 'Located the target control and ready to continue.',
+        es: 'Se localizó el control de destino y está listo para continuar.',
+      }[lang]
+      const samples = {
+        idle: { phase: 'idle', desktop: false },
+        listening: {
+          phase: 'idle',
+          micOn: true,
+          desktop: true,
+          scope: lang === 'es' ? 'Pantalla principal' : lang === 'en' ? 'Primary display' : '主屏幕',
+          partialTranscript: longText ? LONG_COPY[lang] : (lang === 'es' ? 'Desplaza hacia abajo y guarda el borrador' : lang === 'en' ? 'Scroll down and save the draft' : '向下滚动并保存当前草稿'),
+        },
+        planning: { phase: 'thinking', desktop: true, text, stepText: longText ? LONG_TOKEN : 'Step 2 · 1.4s' },
+        running: { phase: 'running', desktop: true, text, stepText: longText ? LONG_TOKEN : 'Step 3 · Click Save' },
+        review: {
+          phase: 'review',
+          id: 42,
+          desktop: true,
+          recipient: longText ? 'very-long-recipient-name-' + LONG_TOKEN : 'Alex Chen',
+          review: longText ? LONG_COPY[lang] : text,
+        },
+        takeover: {
+          phase: 'paused',
+          desktop: true,
+          canRevise: true,
+          uncertain: true,
+          text,
+        },
+        done: { phase: 'done', desktop: false, text },
+        error: { phase: 'error', desktop: false, text },
+      }
+      return samples[state] || samples.idle
+    }
+
+    const logEl = document.getElementById('eventLog')
+    const log = (msg) => {
+      logEl.textContent = (logEl.textContent + '\n' + msg).trim().split('\n').slice(-12).join('\n')
+    }
+
+    const mockFullPanel = document.getElementById('mockFullPanel')
+    const existingReview = document.getElementById('review')
+    const capsule = mountCapsule(
+      document.getElementById('capsuleHost'),
+      {
+        onMicToggle: (next) => log(`micToggle -> ${next}`),
+        onStop: (reason) => log(`stop -> ${reason}`),
+        onToggleMode: (mode) => {
+          log(`toggleMode -> ${mode} (capture/mic preserved)`)
+          mockFullPanel.hidden = mode !== 'panel'
+          capsule.setPreferences({ mode })
+        },
+        onHideToTray: (reason) => log(`hideToTray -> ${reason} (stops mic, capture & bridge)`),
+        onApprove: (meta) => log(`approve -> ${JSON.stringify(meta)}`),
+        onDeny: (meta) => log(`deny -> ${JSON.stringify(meta)}`),
+        onResume: () => log('resume'),
+        onRevise: () => log('revise'),
+      },
+      { mode: 'capsule', theme: 'light', size: 'standard', language: 'zh' },
+    )
+
+    const gallery = document.getElementById('gallery')
+    const galleryMounts = CAPSULE_STATES.map((state) => {
+      const card = document.createElement('div')
+      card.className = 'gallery-card'
+      const h = document.createElement('h3')
+      h.textContent = state
+      const mount = document.createElement('div')
+      card.append(h, mount)
+      gallery.append(card)
+      const api = mountCapsule(mount, {}, { mode: 'capsule', theme: 'light', size: 'standard', language: 'zh' })
+      return { state, api }
+    })
+
+    function syncAll() {
+      const state = document.getElementById('ctrlState').value
+      const language = document.getElementById('ctrlLang').value
+      const theme = document.getElementById('ctrlTheme').value
+      const size = document.getElementById('ctrlSize').value
+      const popoverDirection = document.getElementById('ctrlPopover').value
+      const longText = document.getElementById('ctrlLong').checked
+      const reducedMotion = document.getElementById('ctrlMotion').checked
+      const adopt = document.getElementById('ctrlAdopt').checked
+
+      document.getElementById('interactiveBox').dataset.align = popoverDirection === 'up' ? 'bottom' : 'top'
+      capsule.setPreferences({ language, theme, size, popoverDirection, reducedMotion })
+      capsule.update({
+        ...sampleFor(state, language, longText),
+        existingReviewEl: adopt ? existingReview : null,
+      })
+
+      for (const item of galleryMounts) {
+        item.api.setPreferences({ language, theme, size, popoverDirection, reducedMotion })
+        item.api.update(sampleFor(item.state, language, longText))
+      }
+    }
+
+    for (const id of ['ctrlState', 'ctrlLang', 'ctrlTheme', 'ctrlSize', 'ctrlPopover', 'ctrlLong', 'ctrlMotion', 'ctrlAdopt']) {
+      document.getElementById(id).addEventListener('change', syncAll)
+    }
+    document.getElementById('ctrlNarrow').addEventListener('click', () => {
+      mockFullPanel.hidden = true
+      capsule.setPreferences({ mode: 'capsule' })
+      log('narrowToCapsule -> visible capsule restored')
+    })
+
+    window.__capsulePreview = { capsule, galleryMounts, syncAll }
+    syncAll()
+    document.body.dataset.previewReady = 'yes'
+  </script>
+</body>
+</html>

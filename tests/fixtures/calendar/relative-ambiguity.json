@@ -1,0 +1,9 @@
+{
+  "now": "2026-05-11T04:00:00Z",
+  "timeZone": "Asia/Shanghai",
+  "cases": {
+    "nextFridayMeridiem": "next Friday 3:00 Architecture review",
+    "zhNextWednesday": "下周三下午2点 产品评审",
+    "ambiguousTimezone": "2026-05-15 10:00 CST Sync with partner"
+  }
+}

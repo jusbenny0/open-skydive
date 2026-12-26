@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "bad-external",
+  "name": "External Link Skin",
+  "states": {
+    "idle": "ext.svg"
+  }
+}

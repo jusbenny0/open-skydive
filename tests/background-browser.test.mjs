@@ -988,6 +988,7 @@ test('Open Skydive desktop UI exposes default-off experimental toggle, pre-appro
 
     // 1. Default OFF in settings with Experimental badge.
     await page.locator('#config').click()
+    if (await page.locator('#tabExtensions').isVisible()) await page.locator('#tabExtensions').click()
     assert.equal(await page.locator('#backgroundBrowserBox').isVisible(), true)
     assert.equal(await page.locator('#backgroundBrowser').isChecked(), false)
     assert.match(await page.locator('#backgroundBrowserBox').innerText(), /实验功能|Experimental/)
@@ -1001,6 +1002,7 @@ test('Open Skydive desktop UI exposes default-off experimental toggle, pre-appro
 
     // 3. Enable experimental background browser in settings and apply.
     await page.locator('#config').click()
+    if (await page.locator('#tabExtensions').isVisible()) await page.locator('#tabExtensions').click()
     await page.locator('#backgroundBrowser').check()
     await page.locator('#apply').click()
     await page.locator('#settings').waitFor({ state: 'hidden', timeout: 5000 })

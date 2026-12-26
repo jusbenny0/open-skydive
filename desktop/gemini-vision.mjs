@@ -82,7 +82,12 @@ export async function planGemini(provider, task, image, signal, send = fetch) {
   const model = normalizeGeminiModel(provider.model === undefined ? DEFAULT_GEMINI_MODEL : provider.model, key)
   const { mimeType, data: imgData } = splitImage(image)
   const shortReview = Boolean(task.reviewing || task.verifyingGoal)
-  const thinkingConfig = geminiThinkingConfig(model, { minimal: shortReview })
+  const effortResolution = task.effortResolution ?? null
+  const effortThinking = effortResolution
+    ? effortResolution.supported && effortResolution.applied && effortResolution.params?.thinkingConfig
+      ? effortResolution.params.thinkingConfig
+      : null
+    : geminiThinkingConfig(model, { minimal: shortReview })
   const body = {
     systemInstruction: {
       parts: [{ text: withScreenshotCoordinates(plannerInstructions(task), task.screenshotSize) }],
@@ -100,12 +105,15 @@ export async function planGemini(provider, task, image, signal, send = fetch) {
       temperature: 0,
       maxOutputTokens: shortReview ? 2048 : 4096,
       responseMimeType: 'application/json',
-      ...(thinkingConfig ? { thinkingConfig } : {}),
+      ...(effortThinking ? { thinkingConfig: effortThinking } : {}),
     },
   }
-  const { signal: combined, expiresAt } = planDeadline(signal)
+  const { signal: combined, expiresAt } = planDeadline(
+    signal,
+    Number.isFinite(effortResolution?.timeoutMs) ? effortResolution.timeoutMs : 45000,
+  )
   let res, data, axContext
-  try {
+  const sendRequest = async () => {
     const request = (options) =>
       send(geminiEndpoint(model, options?.stream === true).href, {
         method: 'POST',
@@ -117,7 +125,19 @@ export async function planGemini(provider, task, image, signal, send = fetch) {
         redirect: 'error',
         signal: combined,
       })
-    ;({ res, data, axContext } = await requestPlan(task, combined, request, { protocol: 'gemini', expiresAt }))
+    return requestPlan(task, combined, request, { protocol: 'gemini', expiresAt })
+  }
+  try {
+    ;({ res, data, axContext } = await sendRequest())
+    if (
+      !res.ok &&
+      (res.status === 400 || res.status === 422) &&
+      effortResolution?.applied &&
+      body.generationConfig.thinkingConfig
+    ) {
+      delete body.generationConfig.thinkingConfig
+      ;({ res, data, axContext } = await sendRequest())
+    }
   } catch (e) {
     signal?.throwIfAborted()
     if (e?.message === '无障碍观测已失效') throw e

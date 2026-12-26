@@ -1,0 +1,26 @@
+[
+  {
+    "id": "cal-icloud-work",
+    "title": "Work",
+    "source": "iCloud",
+    "sourceType": 2,
+    "writable": true,
+    "isDefault": false
+  },
+  {
+    "id": "cal-exchange-work",
+    "title": "Work",
+    "source": "Exchange",
+    "sourceType": 1,
+    "writable": true,
+    "isDefault": true
+  },
+  {
+    "id": "cal-holidays",
+    "title": "Holidays",
+    "source": "Subscribed",
+    "sourceType": 4,
+    "writable": false,
+    "isDefault": false
+  }
+]

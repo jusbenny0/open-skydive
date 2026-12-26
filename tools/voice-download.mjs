@@ -1,8 +1,9 @@
 // Direct GitHub access is the default. Probe mirrors only when explicitly enabled.
 // Always verify the pinned digest before accepting an archive from any source.
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { open, rm } from 'node:fs/promises'
+import { lstat, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
 
 const MAX_BYTES = 256 * 1024 * 1024
 const MAX_REDIRECTS = 5
@@ -58,6 +59,8 @@ export function voiceSources(url, env = process.env) {
 
 export class VoiceSourceError extends Error {}
 class TransientFailure extends VoiceSourceError {}
+class SlowSourceFailure extends TransientFailure {}
+class RangeResetFailure extends TransientFailure {}
 
 // Validate each Location before following it. Never forward ambient credentials.
 async function fetchArchive(fetchImpl, url, signal, range) {
@@ -82,8 +85,19 @@ async function fetchArchive(fetchImpl, url, signal, range) {
       target = secureURL(location, target)
       continue
     }
+    if (status === 416 && range) throw new RangeResetFailure('HTTP 416')
     if (status === 408 || status === 429 || status >= 500) throw new TransientFailure('HTTP ' + status)
     throw new VoiceSourceError('HTTP ' + status)
+  }
+}
+
+function parseContentRange(header) {
+  const match = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)\s*$/i.exec(String(header ?? '').trim())
+  if (!match) return null
+  return {
+    start: Number(match[1]),
+    end: Number(match[2]),
+    total: match[3] === '*' ? undefined : Number(match[3]),
   }
 }
 
@@ -161,9 +175,114 @@ export function rankSources(probes, { minDirectBytesPerSecond = MIN_DIRECT_BYTES
   return direct ? [...mirrors, direct] : mirrors
 }
 
+export async function clearPartialDownload(file, partFile = `${file}.part`) {
+  await rm(partFile, { force: true }).catch(() => {})
+  await rm(`${partFile}.json`, { force: true }).catch(() => {})
+}
+
+async function readPartialState(partFile, expectedSha256, maxBytes, signal) {
+  let info
+  try {
+    info = await lstat(partFile)
+  } catch {
+    return { offset: 0, hash: createHash('sha256'), alreadyComplete: false }
+  }
+  if (!info.isFile() || info.isSymbolicLink() || info.size <= 0 || info.size > maxBytes) {
+    await clearPartialDownload(partFile, partFile)
+    return { offset: 0, hash: createHash('sha256'), alreadyComplete: false }
+  }
+  try {
+    const meta = JSON.parse(await readFile(`${partFile}.json`, 'utf8'))
+    if (meta?.sha256 !== expectedSha256) {
+      await clearPartialDownload(partFile, partFile)
+      return { offset: 0, hash: createHash('sha256'), alreadyComplete: false }
+    }
+  } catch {
+    await clearPartialDownload(partFile, partFile)
+    return { offset: 0, hash: createHash('sha256'), alreadyComplete: false }
+  }
+  const hash = createHash('sha256')
+  let offset = 0
+  for await (const chunk of createReadStream(partFile)) {
+    if (signal?.aborted) throw Error('下载已取消')
+    hash.update(chunk)
+    offset += chunk.byteLength
+  }
+  if (offset !== info.size) {
+    await clearPartialDownload(partFile, partFile)
+    return { offset: 0, hash: createHash('sha256'), alreadyComplete: false }
+  }
+  const alreadyComplete = hash.copy().digest('hex') === expectedSha256
+  return { offset, hash, alreadyComplete }
+}
+
+export async function importOfflineArchive({
+  archivePath,
+  file,
+  expectedSha256,
+  maxBytes = MAX_BYTES,
+  onProgress,
+  signal,
+} = {}) {
+  if (typeof expectedSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(expectedSha256)) {
+    throw Error('语音包缺少有效的 SHA-256 校验值')
+  }
+  if (signal?.aborted) throw Error('下载已取消')
+  const expected = expectedSha256.toLowerCase()
+  const maxMiB = Math.round(maxBytes / (1024 * 1024))
+  let info
+  try {
+    info = await lstat(archivePath)
+  } catch {
+    throw new VoiceSourceError('离线包文件不存在')
+  }
+  if (info.isSymbolicLink()) throw new VoiceSourceError('拒绝导入符号链接文件')
+  if (!info.isFile() || info.size <= 0) throw new VoiceSourceError('离线包文件无效或为空')
+  if (info.size > maxBytes) throw new VoiceSourceError(`离线包超过 ${maxMiB} MiB 上限`)
+
+  const tmp = `${file}.offline-${randomUUID()}.tmp`
+  const hash = createHash('sha256')
+  const stream = createReadStream(archivePath)
+  let handle
+  let received = 0
+  try {
+    handle = await open(tmp, 'w', 0o600)
+    for await (const chunk of stream) {
+      if (signal?.aborted) throw Error('下载已取消')
+      if (!chunk?.byteLength) continue
+      if (received + chunk.byteLength > maxBytes) throw new VoiceSourceError(`离线包超过 ${maxMiB} MiB 上限`)
+      let offset = 0
+      while (offset < chunk.byteLength) {
+        const { bytesWritten } = await handle.write(chunk, offset, chunk.byteLength - offset)
+        if (!bytesWritten) throw Error('写入失败')
+        offset += bytesWritten
+      }
+      hash.update(chunk)
+      received += chunk.byteLength
+      onProgress?.(received, info.size)
+    }
+    await handle.close()
+    handle = null
+    if (signal?.aborted) throw Error('下载已取消')
+    const digest = hash.digest('hex')
+    if (digest !== expected) throw new VoiceSourceError('离线包校验失败')
+    await rename(tmp, file)
+    return { id: 'offline', label: 'offline', offline: true, file, sha256: digest, bytes: received, resumedFrom: 0 }
+  } catch (error) {
+    stream.destroy()
+    await handle?.close().catch(() => {})
+    handle = null
+    await rm(tmp, { force: true }).catch(() => {})
+    throw error
+  }
+}
+
 export async function resolveVoiceSources(url, options = {}) {
   const {
     env = process.env,
+    sources: explicitSources,
+    preferredSourceId,
+    skipProbe = false,
     fetchImpl = fetch,
     timeoutMs = PROBE_TIMEOUT_MS,
     sampleBytes = PROBE_BYTES,
@@ -171,9 +290,17 @@ export async function resolveVoiceSources(url, options = {}) {
     signal,
   } = options
   if (signal?.aborted) throw Error('下载已取消')
-  const sources = voiceSources(url, env)
-  // A single source needs no speed comparison. It may not support Range requests.
-  if (sources.length === 1) return { probes: [], ranked: sources }
+  const sources = Array.isArray(explicitSources) && explicitSources.length
+    ? explicitSources.map((s) => ({ ...s, url: secureURL(s.url).href }))
+    : voiceSources(url, env)
+  const prioritize = (list) => {
+    if (!preferredSourceId) return list
+    const hit = list.find((s) => s.id === preferredSourceId)
+    if (!hit) return list
+    return [hit, ...list.filter((s) => s.id !== preferredSourceId)]
+  }
+  // A single source or explicit skipProbe needs no speed comparison.
+  if (sources.length === 1 || skipProbe) return { probes: [], ranked: prioritize(sources) }
   const probes = await Promise.all(
     sources.map(async (source) => {
       try {
@@ -184,19 +311,49 @@ export async function resolveVoiceSources(url, options = {}) {
     }),
   )
   if (signal?.aborted) throw Error('下载已取消')
-  return { probes, ranked: rankSources(probes, { minDirectBytesPerSecond }) }
+  const ranked = prioritize(rankSources(probes, { minDirectBytesPerSecond }))
+  return { probes, ranked }
 }
 
 async function downloadFile(
   url,
   file,
-  { fetchImpl, log, onProgress, idleTimeoutMs, expectedSha256, maxBytes = MAX_BYTES, signal },
+  {
+    fetchImpl,
+    log,
+    onProgress,
+    idleTimeoutMs,
+    expectedSha256,
+    maxBytes = MAX_BYTES,
+    signal,
+    resume = false,
+    partFile = `${file}.part`,
+    keepPartialOnCancel = true,
+    minSpeedBytesPerSecond = 0,
+    slowGraceMs = 3000,
+    canSwitchSource = false,
+  },
 ) {
   if (signal?.aborted) throw Error('下载已取消')
-  const hash = createHash('sha256')
+  const targetFile = resume ? partFile : file
+  let hash = createHash('sha256')
+  let resumedFrom = 0
+  if (resume) {
+    const partial = await readPartialState(partFile, expectedSha256, maxBytes, signal)
+    if (partial.alreadyComplete) {
+      await rename(partFile, file)
+      await rm(`${partFile}.json`, { force: true }).catch(() => {})
+      onProgress?.(partial.offset, partial.offset)
+      return { bytes: partial.offset, resumedFrom: partial.offset }
+    }
+    hash = partial.hash
+    resumedFrom = partial.offset
+  }
+
   const controller = new AbortController()
   let stalled = false
   let canceled = false
+  let slowAborted = false
   const onAbort = () => {
     canceled = true
     controller.abort()
@@ -211,22 +368,75 @@ async function downloadFile(
     }, idleTimeoutMs)
   }
   let reader, handle
-  let received = 0
+  let received = resumedFrom
   const maxMiB = Math.round(maxBytes / (1024 * 1024))
+  const startedAt = Date.now()
+  let preservePart = false
   arm()
   try {
-    const response = await fetchArchive(fetchImpl, url, controller.signal)
-    const total = responseSize(response.headers)
+    const rangeHeader = resumedFrom > 0 ? `bytes=${resumedFrom}-` : undefined
+    const response = await fetchArchive(fetchImpl, url, controller.signal, rangeHeader)
+    let total = responseSize(response.headers)
+    let appendMode = false
+    if (resumedFrom > 0) {
+      if (response.status === 206) {
+        const cr = parseContentRange(response.headers?.get?.('content-range'))
+        if (!cr || cr.start !== resumedFrom) throw new RangeResetFailure('断点范围不匹配')
+        total = cr.total ?? (cr.end + 1)
+        appendMode = true
+      } else {
+        // Server ignored Range and returned full body (200): restart cleanly from byte 0.
+        hash = createHash('sha256')
+        resumedFrom = 0
+        received = 0
+      }
+    }
     reader = response.body?.getReader?.()
     if (!reader) throw new VoiceSourceError('响应没有内容')
     if (total > maxBytes) throw new VoiceSourceError(`语音包超过 ${maxMiB} MiB 上限`)
-    handle = await open(file, 'w')
+    if (appendMode) {
+      handle = await open(targetFile, 'r+')
+      await handle.truncate(resumedFrom)
+    } else {
+      handle = await open(targetFile, 'w', 0o600)
+      if (resume) {
+        await writeFile(`${partFile}.json`, JSON.stringify({ sha256: expectedSha256 }) + '\n', { mode: 0o600 })
+      }
+    }
+    if (resumedFrom > 0) onProgress?.(received, total)
+    let writePos = received
     let loggedAt = Date.now()
     for (;;) {
-      if (canceled || signal?.aborted) throw Error('下载已取消')
+      if (canceled || signal?.aborted) {
+        preservePart = resume && keepPartialOnCancel && received > 0
+        throw Error('下载已取消')
+      }
       arm()
-      const { value, done } = await reader.read().catch(() => {
-        if (canceled || signal?.aborted) throw Error('下载已取消')
+      const readWithAbort = new Promise((resolve, reject) => {
+        if (controller.signal.aborted) return reject(Error('aborted'))
+        const onStop = () => reject(Error('aborted'))
+        controller.signal.addEventListener('abort', onStop, { once: true })
+        reader.read().then(
+          (res) => {
+            controller.signal.removeEventListener('abort', onStop)
+            resolve(res)
+          },
+          (err) => {
+            controller.signal.removeEventListener('abort', onStop)
+            reject(err)
+          },
+        )
+      })
+      const { value, done } = await readWithAbort.catch(() => {
+        if (canceled || signal?.aborted) {
+          preservePart = resume && keepPartialOnCancel && received > 0
+          throw Error('下载已取消')
+        }
+        if (slowAborted) {
+          preservePart = resume && received > 0
+          throw new SlowSourceFailure('下载源过慢，已切换')
+        }
+        preservePart = resume && received > 0
         throw new TransientFailure('下载中断')
       })
       arm()
@@ -236,14 +446,26 @@ async function downloadFile(
       if (total != null && received + value.byteLength > total) throw new VoiceSourceError('响应大小超过预期')
       let offset = 0
       while (offset < value.byteLength) {
-        const { bytesWritten } = await handle.write(value, offset, value.byteLength - offset)
+        const { bytesWritten } = await handle.write(value, offset, value.byteLength - offset, writePos)
         if (!bytesWritten) throw Error('写入失败')
         offset += bytesWritten
+        writePos += bytesWritten
       }
       hash.update(value)
       received += value.byteLength
       onProgress?.(received, total)
       const now = Date.now()
+      if (
+        minSpeedBytesPerSecond > 0 &&
+        canSwitchSource &&
+        now - startedAt >= slowGraceMs &&
+        (received - resumedFrom) / ((now - startedAt) / 1000) < minSpeedBytesPerSecond
+      ) {
+        slowAborted = true
+        preservePart = resume && received > 0
+        controller.abort()
+        throw new SlowSourceFailure('下载源过慢，已切换')
+      }
       if (now - loggedAt >= 2000) {
         loggedAt = now
         const amount = (received / 1048576).toFixed(1)
@@ -251,12 +473,35 @@ async function downloadFile(
         log(`已下载 ${amount} MB${percent}`)
       }
     }
-    if (total != null && received !== total) throw new TransientFailure(`下载不完整（${received}/${total}）`)
-    if (hash.digest('hex') !== expectedSha256) throw new VoiceSourceError('语音模型校验失败')
-    return received
+    if (total != null && received !== total) {
+      preservePart = resume && received > 0
+      throw new TransientFailure(`下载不完整（${received}/${total}）`)
+    }
+    if (hash.digest('hex') !== expectedSha256) {
+      const err = new VoiceSourceError('语音模型校验失败')
+      err.resumedFrom = resumedFrom
+      throw err
+    }
+    await handle.close()
+    handle = null
+    if (resume) {
+      await rename(partFile, file)
+      await rm(`${partFile}.json`, { force: true }).catch(() => {})
+    }
+    return { bytes: received, resumedFrom }
   } catch (error) {
-    if (canceled || signal?.aborted) throw Error('下载已取消')
-    if (stalled && error instanceof TransientFailure) throw new TransientFailure('下载超时')
+    if (canceled || signal?.aborted) {
+      if (resume && keepPartialOnCancel && received > 0) preservePart = true
+      throw Error('下载已取消')
+    }
+    if (slowAborted || error instanceof SlowSourceFailure) {
+      if (resume && received > 0) preservePart = true
+      throw new SlowSourceFailure('下载源过慢，已切换')
+    }
+    if (stalled && error instanceof TransientFailure) {
+      if (resume && received > 0) preservePart = true
+      throw new TransientFailure('下载超时')
+    }
     throw error
   } finally {
     clearTimeout(timer)
@@ -267,7 +512,13 @@ async function downloadFile(
     try {
       reader?.releaseLock?.()
     } catch {}
-    await handle?.close()
+    await handle?.close().catch(() => {})
+    if (resume && !preservePart) {
+      // Only remove part file if we didn't finish (rename moved it away on success).
+      if (await lstat(partFile).then(() => true, () => false)) {
+        await clearPartialDownload(file, partFile)
+      }
+    }
   }
 }
 
@@ -276,21 +527,43 @@ export async function downloadVoiceArchive({
   file,
   expectedSha256,
   env = process.env,
+  sources: explicitSources,
+  preferredSourceId,
+  skipProbe = false,
   fetchImpl = fetch,
   log = console.log,
   onProgress,
+  onSourceChange,
   idleTimeoutMs = IDLE_TIMEOUT_MS,
   probeTimeoutMs = PROBE_TIMEOUT_MS,
   minDirectBytesPerSecond = MIN_DIRECT_BYTES_PER_SECOND,
+  minSpeedBytesPerSecond = 0,
+  slowGraceMs = 3000,
   maxBytes = MAX_BYTES,
+  resume = false,
+  partFile = `${file}.part`,
+  keepPartialOnCancel = true,
   signal,
 } = {}) {
   if (typeof expectedSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(expectedSha256)) {
     throw Error('语音包缺少有效的 SHA-256 校验值')
   }
   if (signal?.aborted) throw Error('下载已取消')
+  const normalizedSha = expectedSha256.toLowerCase()
+  if (resume) {
+    const existing = await readPartialState(partFile, normalizedSha, maxBytes, signal)
+    if (existing.alreadyComplete) {
+      await rename(partFile, file)
+      await rm(`${partFile}.json`, { force: true }).catch(() => {})
+      onProgress?.(existing.offset, existing.offset)
+      return { id: 'resumed-cache', label: 'local-partial', bytes: existing.offset, resumedFrom: existing.offset, switchedSources: 0 }
+    }
+  }
   const { probes, ranked } = await resolveVoiceSources(url, {
     env,
+    sources: explicitSources,
+    preferredSourceId,
+    skipProbe,
     fetchImpl,
     timeoutMs: probeTimeoutMs,
     minDirectBytesPerSecond,
@@ -300,28 +573,48 @@ export async function downloadVoiceArchive({
     const detail = probes.map((probe) => `${probe.label}: ${probe.error?.message ?? '不可用'}`).join('; ')
     throw new VoiceSourceError('无法连接 GitHub 或镜像' + (detail ? `（${detail}）` : ''))
   }
-  const options = {
-    fetchImpl,
-    log,
-    onProgress,
-    idleTimeoutMs,
-    expectedSha256: expectedSha256.toLowerCase(),
-    maxBytes,
-    signal,
-  }
   const failures = []
-  for (const source of ranked) {
+  let switchedSources = 0
+  for (let idx = 0; idx < ranked.length; idx++) {
+    const source = ranked[idx]
     if (signal?.aborted) throw Error('下载已取消')
+    const canSwitchSource = idx < ranked.length - 1
+    onSourceChange?.({
+      source,
+      reason: idx === 0 ? (preferredSourceId === source.id ? 'preferred' : 'ranked') : 'fallback',
+      attempt: idx + 1,
+      sources: ranked,
+    })
     const speed = source.bytesPerSecond ? `，约 ${(source.bytesPerSecond / 1048576).toFixed(1)} MB/s` : ''
     log(`语音包下载: ${source.label}${speed}`)
+    let freshResetDone = false
     for (let attempt = 0; ; attempt++) {
       try {
-        await downloadFile(source.url, file, options)
-        return source
+        const result = await downloadFile(source.url, file, {
+          fetchImpl,
+          log,
+          onProgress,
+          idleTimeoutMs,
+          expectedSha256: normalizedSha,
+          maxBytes,
+          signal,
+          resume,
+          partFile,
+          keepPartialOnCancel,
+          minSpeedBytesPerSecond,
+          slowGraceMs,
+          canSwitchSource,
+        })
+        return { ...source, ...result, switchedSources }
       } catch (error) {
-        await rm(file, { force: true })
+        if (!resume) await rm(file, { force: true })
         if (signal?.aborted) throw Error('下载已取消')
         if (!(error instanceof VoiceSourceError)) throw error
+        if (resume && !freshResetDone && (error instanceof RangeResetFailure || error.resumedFrom > 0)) {
+          await clearPartialDownload(file, partFile)
+          freshResetDone = true
+          continue
+        }
         // Try another source immediately if available. Retry transient errors only.
         if (ranked.length === 1 && error instanceof TransientFailure && attempt < 2) {
           await sleep(250 * 2 ** attempt)
@@ -329,6 +622,7 @@ export async function downloadVoiceArchive({
         }
         failures.push(`${source.label}: ${error.message}`)
         log(`语音包下载失败（${source.label}）: ${error.message}`)
+        if (canSwitchSource) switchedSources++
         break
       }
     }

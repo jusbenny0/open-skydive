@@ -85,6 +85,7 @@
         <button id="launchDemo" class="launchPath" aria-describedby="launchPracticeHint"><i data-icon="play"></i><span><b>一键体验</b><small id="launchPracticeHint">试着换配色、改标题、圈出收藏。无需密钥或桌面权限。</small></span><i data-icon="next"></i></button>
         <button id="welcomeVoice" class="launchPath"><i data-icon="mic"></i><span><b>设置语音</b><small>下载离线语音包，测试麦克风</small></span><i data-icon="next"></i></button>
         <button id="welcomeDesktop" class="launchPath"><i data-icon="display"></i><span><b>连接真实桌面</b><small>选择视觉模型，设置桌面权限</small></span><i data-icon="next"></i></button>
+        <button id="welcomeSetupJourney" type="button" class="setupLink">分步引导与诊断</button>
       </section>
       <section id="launchTrial" hidden>
         <div class="trialHead between">
@@ -426,6 +427,13 @@
         <h2 id="settingsHeading">控制设置</h2>
         <button id="closeSettings" class="icon" title="关闭设置"><i data-icon="close"></i></button>
       </div>
+      <nav id="settingsTabs" class="settingsTabs" role="tablist" aria-label="设置分组">
+        <button type="button" role="tab" id="tabGeneral" data-settings-tab="general" aria-selected="true" aria-controls="settingsPanelGeneral">常用</button>
+        <button type="button" role="tab" id="tabPermissions" data-settings-tab="permissions" aria-selected="false" aria-controls="settingsPanelPermissions">权限</button>
+        <button type="button" role="tab" id="tabModels" data-settings-tab="models" aria-selected="false" aria-controls="settingsPanelModels">模型</button>
+        <button type="button" role="tab" id="tabExtensions" data-settings-tab="extensions" aria-selected="false" aria-controls="settingsPanelExtensions">扩展</button>
+      </nav>
+      <section id="settingsPanelGeneral" class="settingsGroup" role="tabpanel" aria-labelledby="tabGeneral" data-settings-panel="general">
       <div class="setting"><label for="target">操作范围</label>
         <select id="target"><option value="lab">练习画布</option><option value="desktop">桌面屏幕</option></select></div>
       <div class="setting" id="displayBox" hidden><label for="display">目标显示器</label>
@@ -433,6 +441,210 @@
       <div class="setting" id="regionBox" hidden><span id="regionLabel">整个主屏</span>
         <div class="row"><button id="fullScreen" hidden>清除</button><button id="crop" class="outline">框选工作区</button></div>
       </div>
+      <div class="setting" id="voiceBox" hidden>
+        <span id="voiceLabel">离线语音</span>
+        <div class="row voiceActions">
+          <button id="importVoice" type="button" class="outline">导入离线归档</button>
+          <button id="downloadVoice" class="outline">下载语音包</button>
+        </div>
+      </div>
+      <p id="voiceNote" role="status" hidden></p>
+      <div id="mirrorOption" class="disclosure" hidden>
+        <button id="mirrorRetry" class="setupLink">尝试第三方镜像</button>
+        <span>镜像站会收到你的 IP 地址和公开下载链接。下载后仍会校验文件。</span>
+      </div>
+      <details id="advanced">
+        <summary>语音与操作选项<span id="advancedMode"></span></summary>
+        <div class="setting" id="speechLangBox" hidden><label for="speechLanguage">识别语言</label>
+          <select id="speechLanguage" autocomplete="off">
+            <option value="zh">中文 (zh)</option>
+            <option value="en">English (en)</option>
+            <option value="bn">বাংলা · 孟加拉语 (bn)</option>
+            <option value="hi">हिन्दी · 印地语 (hi)</option>
+            <option value="pl">Polski · 波兰语 (pl)</option>
+            <option value="auto">自动识别 · 多语 (auto)</option>
+          </select></div>
+        <div class="setting" id="speechPackBox" hidden><label for="speechPack">离线语音引擎</label>
+          <select id="speechPack" autocomplete="off">
+            <option value="zh-en">中英流式 · Zipformer (134 MB · 默认)</option>
+            <option value="qwen3">高精度中英多语 · Qwen3-ASR 0.6B + VAD (838 MB · Apache-2.0)</option>
+            <option value="multilingual">多语言离线 · Whisper Base + VAD (198 MB · MIT)</option>
+          </select></div>
+        <p id="speechPackNote" hidden></p>
+        <label id="speechHotwordsBox" for="speechHotwords" hidden>语音热词（可选，逗号分隔）
+          <input id="speechHotwords" type="text" maxlength="500" autocomplete="off" placeholder="例如：京me, 飞书, Turbo, PR">
+        </label>
+        <div class="setting" id="micDeviceBox" hidden><label for="micDevice">麦克风</label>
+          <select id="micDevice"><option value="">系统默认</option></select></div>
+        <div class="setting" id="voiceTriggerBox" hidden><label for="voiceTriggerMode">语音触发方式</label>
+          <select id="voiceTriggerMode">
+            <option value="toggle">按键切换（默认）</option>
+            <option value="ptt">面板内按住说话（PTT）</option>
+          </select></div>
+        <p id="pttNote" hidden></p>
+        <div id="shortcutsSection" hidden>
+          <label class="setting" id="globalPttEnabledRow" for="globalPttEnabled">启用全局按住说话（不抢焦点）<input type="checkbox" id="globalPttEnabled" autocomplete="off" aria-describedby="globalPttNote"></label>
+          <p id="globalPttNote" role="status"></p>
+          <div class="shortcutList">
+            <div class="setting shortcutRow" id="shortcutRowGlobalPtt">
+              <label for="recordGlobalPtt">全局按住说话</label>
+              <button id="recordGlobalPtt" type="button" class="outline shortcutBtn" data-shortcut-slot="globalPtt"></button>
+            </div>
+            <div class="setting shortcutRow" id="shortcutRowVoiceToggle">
+              <label for="recordVoiceToggle">开始 / 停止语音</label>
+              <button id="recordVoiceToggle" type="button" class="outline shortcutBtn" data-shortcut-slot="voiceToggle"></button>
+            </div>
+            <div class="setting shortcutRow" id="shortcutRowEmergencyStop">
+              <label for="recordEmergencyStop">紧急停止</label>
+              <button id="recordEmergencyStop" type="button" class="outline shortcutBtn" data-shortcut-slot="emergencyStop"></button>
+            </div>
+            <div class="setting shortcutRow" id="shortcutRowControlNumbers" hidden>
+              <label for="recordControlNumbers">控件编号</label>
+              <button id="recordControlNumbers" type="button" class="outline shortcutBtn" data-shortcut-slot="controlNumbers"></button>
+            </div>
+          </div>
+          <p id="shortcutError" role="alert" hidden></p>
+          <div class="between shortcutActions">
+            <span id="shortcutHint">点击后按下组合键录制</span>
+            <button id="resetShortcuts" type="button" class="outline">恢复默认快捷键</button>
+          </div>
+        </div>
+        <label class="setting" id="speechWarmupBox" for="speechWarmup" hidden>待命时预热本地语音<input type="checkbox" id="speechWarmup" checked autocomplete="off"></label>
+        <div id="ttsSection" hidden>
+          <label class="setting" for="ttsEnabled">本机离线语音播报<input type="checkbox" id="ttsEnabled" autocomplete="off" aria-describedby="ttsNote"></label>
+          <label class="setting" id="ttsHeadphonesBox" for="ttsHeadphones" hidden>耳机模式（允许开口打断播报）<input type="checkbox" id="ttsHeadphones" autocomplete="off" aria-describedby="ttsNote"></label>
+          <p id="ttsNote"></p>
+        </div>
+        <div class="setting"><label id="speedLabel" for="speed">鼠标速度</label>
+          <button id="fastVoice" type="button" hidden aria-describedby="incrementalNote">启用快速 + 边说边规划</button>
+          <select id="speed"><option value="slow">慢速</option><option value="normal">适中</option><option value="fast">快速</option></select></div>
+        <div id="incrementalBox" hidden>
+          <label class="setting" for="incremental">边说边规划<input type="checkbox" id="incremental" autocomplete="off" aria-describedby="incrementalNote"></label>
+          <p id="incrementalNote"></p>
+          <div id="continuousBox" hidden>
+            <label class="setting" for="continuous">逐句执行<input type="checkbox" id="continuous" autocomplete="off" aria-describedby="continuousNote"></label>
+            <p id="continuousNote">用“然后”“接着”或“then”分隔步骤。你还在说时，应用可以先执行明确的画布操作、屏幕标注和滚动指令。桌面点击仍需你确认。已执行的操作不会自动撤销。</p>
+            <div id="prelocateBox" hidden>
+              <label class="setting" for="prelocate">提前定位屏幕控件<input type="checkbox" id="prelocate" autocomplete="off" aria-describedby="prelocateNote"></label>
+              <p id="prelocateNote">打开麦克风时，即使还没说话，也会将所选范围的一张截图发给同一模型，可能产生 API 费用。控件位置在本机缓存约 30 秒。实际点击仍需你确认。</p>
+            </div>
+          </div>
+        </div>
+        <label class="setting" id="quickBox" for="quick" hidden>本地快捷指令<input type="checkbox" id="quick" checked></label>
+        <label class="setting" id="ocrBox" for="localOcr" hidden>本地文字定位<input type="checkbox" id="localOcr"></label>
+        <label class="setting" for="guide">只标注，不操作<input type="checkbox" id="guide"></label>
+        <label class="setting" id="moveTakeoverBox" hidden for="moveTakeover">移动鼠标即接管<input type="checkbox" id="moveTakeover"></label>
+        <label class="setting" id="autoResumeOnYieldBox" for="autoResumeOnYield">让权后自动倒计时恢复<input type="checkbox" id="autoResumeOnYield" autocomplete="off"></label>
+      </details>
+      <details id="appearanceBox">
+        <summary>界面与胶囊外观</summary>
+        <div class="setting">
+          <label for="themeSelect">界面主题</label>
+          <select id="themeSelect" autocomplete="off">
+            <option value="auto">跟随系统</option>
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+          </select>
+        </div>
+        <div class="setting">
+          <label for="capsuleSizeSelect">胶囊尺寸</label>
+          <select id="capsuleSizeSelect" autocomplete="off">
+            <option value="compact">紧凑</option>
+            <option value="standard">标准</option>
+            <option value="large">大号</option>
+          </select>
+        </div>
+        <label class="setting" for="reducedMotionToggle">减少动态效果<input type="checkbox" id="reducedMotionToggle" autocomplete="off"></label>
+        <div class="setting">
+          <span>窗口形态</span>
+          <button id="settingsCapsuleToggle" type="button" class="outline">切换胶囊模式</button>
+        </div>
+      </details>
+      <details id="residentBox" hidden>
+        <summary>托盘与启动选项<span id="traySummary"></span></summary>
+        <label class="setting" id="trayEnabledRow" for="trayEnabled">关闭窗口时常驻系统托盘<input type="checkbox" id="trayEnabled" autocomplete="off"></label>
+        <label class="setting" id="openAtLoginRow" for="openAtLogin" hidden>开机静默自启<input type="checkbox" id="openAtLogin" autocomplete="off"></label>
+        <label class="setting" id="listenOnRevealRow" for="listenOnReveal">唤出时自动开始听<input type="checkbox" id="listenOnReveal" autocomplete="off"></label>
+        <p id="trayNote"></p>
+        <p id="hotkeyStatus" role="status" hidden></p>
+      </details>
+      <div class="setting" id="updateBox" hidden>
+        <span id="updateLabel">软件更新</span>
+        <div class="row">
+          <button id="checkUpdate" type="button" class="outline">检查更新</button>
+          <button id="cancelUpdateBtn" type="button" class="outline" hidden>取消</button>
+          <button id="applyUpdate" type="button" class="solid" hidden>重启并更新</button>
+        </div>
+      </div>
+      <div class="setting" id="updateSourceRow" hidden>
+        <label for="updateSourceSelect">更新源</label>
+        <div class="row">
+          <select id="updateSourceSelect" autocomplete="off"></select>
+          <button id="importOfflineUpdateBtn" type="button" class="outline">离线导入</button>
+        </div>
+      </div>
+      <div id="upgradeNoticeBanner" class="upgradeNotice" role="status" hidden>
+        <span id="upgradeNoticeText"></span>
+        <button id="acknowledgeUpgradeBtn" type="button" class="outline">知道了</button>
+      </div>
+      <label class="setting" id="autoUpdateBox" for="autoUpdate" hidden>自动检查更新<input type="checkbox" id="autoUpdate"></label>
+      <p id="updateNote" role="status" hidden></p>
+      <div class="setting" id="diagnosticsBox">
+        <span>脱敏诊断信息</span>
+        <div class="row">
+          <button id="previewDiagnosticsBtn" type="button" class="outline">查看摘要</button>
+          <button id="exportDiagnosticsBtn" type="button" class="outline">导出诊断</button>
+        </div>
+      </div>
+      <p id="diagnosticsSummary" class="launchNote" role="status" hidden></p>
+      <div class="setting" id="reopenLaunchBox" hidden>
+        <span id="reopenLaunchLabel">欢迎引导</span>
+        <button id="reopenLaunch" type="button" class="outline">重新打开欢迎引导</button>
+      </div>
+      <details id="setupJourneyBox">
+        <summary>首次使用引导</summary>
+        <div id="setupJourneyHost"></div>
+      </details>
+      </section>
+      <section id="settingsPanelPermissions" class="settingsGroup" role="tabpanel" aria-labelledby="tabPermissions" data-settings-panel="permissions" hidden>
+      <div id="askPolicyBox" hidden>
+        <div class="setting">
+          <label for="askPolicy">审批档位</label>
+          <select id="askPolicy" autocomplete="off" aria-describedby="askPolicyNote">
+            <option value="always">每次询问</option>
+            <option value="smart">智能审批（推荐）</option>
+            <option value="turbo">Turbo（仅本次生效）</option>
+          </select>
+        </div>
+        <p id="askPolicyNote"></p>
+      </div>
+      <div id="localAxBox" hidden>
+        <label class="setting" for="localAx">允许在本地读取控件（辅助功能）<input type="checkbox" id="localAx" autocomplete="off" aria-describedby="localAxNote"></label>
+        <p id="localAxNote"></p>
+        <div id="pointAndSpeakBox" hidden>
+          <label class="setting" for="pointAndSpeak">指向操作（本次桌面会话）<input type="checkbox" id="pointAndSpeak" checked autocomplete="off" aria-describedby="pointAndSpeakNote"></label>
+          <p id="pointAndSpeakNote"></p>
+        </div>
+      </div>
+      <div id="axBox" hidden>
+        <label class="setting" for="axTree">共享可见控件信息（辅助功能）<input type="checkbox" id="axTree" autocomplete="off" aria-describedby="axNote"></label>
+        <p id="axNote"></p>
+      </div>
+      <div id="privacyStatusBox" class="privacyStatusBox">
+        <div class="between">
+          <strong>隐私遮挡状态</strong>
+          <span id="privacyStatusBadge" class="statusPill">正常</span>
+        </div>
+        <p id="privacyScopeNote" class="launchNote"></p>
+      </div>
+      <div id="appPolicyMount"></div>
+      <details id="doctorBox" hidden>
+        <summary>环境与权限自检</summary>
+        <div id="doctorList"></div>
+        <button id="refreshDoctor" type="button" class="outline">重新检查</button>
+      </details>
+      </section>
+      <section id="settingsPanelModels" class="settingsGroup" role="tabpanel" aria-labelledby="tabModels" data-settings-panel="models" hidden>
       <div class="setting"><label for="mode">输入方式</label>
         <select id="mode">
           <option value="local">本地指令</option>
@@ -447,25 +659,6 @@
         </select></div>
       <div class="setting" id="brainBox" hidden><label for="brain">执行模式</label>
         <select id="brain"><option value="single">单脑</option><option value="dual">双脑</option></select>
-      </div>
-      <div id="localAxBox" hidden>
-        <label class="setting" for="localAx">允许在本地读取控件（辅助功能）<input type="checkbox" id="localAx" autocomplete="off" aria-describedby="localAxNote"></label>
-        <p id="localAxNote"></p>
-        <div id="pointAndSpeakBox" hidden>
-          <label class="setting" for="pointAndSpeak">指向操作（本次桌面会话）<input type="checkbox" id="pointAndSpeak" checked autocomplete="off" aria-describedby="pointAndSpeakNote"></label>
-          <p id="pointAndSpeakNote"></p>
-        </div>
-      </div>
-      <div id="axBox" hidden>
-        <label class="setting" for="axTree">共享可见控件信息（辅助功能）<input type="checkbox" id="axTree" autocomplete="off" aria-describedby="axNote"></label>
-        <p id="axNote"></p>
-      </div>
-      <div id="backgroundBrowserBox" hidden>
-        <label class="setting" for="backgroundBrowser">
-          <span class="settingTitle"><span>实验性后台浏览器检索</span><em class="expBadge">实验功能</em></span>
-          <input type="checkbox" id="backgroundBrowser" autocomplete="off" aria-describedby="backgroundBrowserNote">
-        </label>
-        <p id="backgroundBrowserNote">默认关闭。仅在独立无登录临时浏览器中执行只读查询，每次建连前需确认目标域名与查询词，不复用个人浏览器数据，失败时绝不回退到前台操作。</p>
       </div>
       <details id="modelHelp" hidden>
         <summary>模型连接<span id="modelStatus"></span></summary>
@@ -556,17 +749,31 @@
           <p id="connectionError" class="wide" role="alert" hidden></p>
         </form>
       </details>
-      <div class="setting" id="voiceBox" hidden>
-        <span id="voiceLabel">离线语音</span>
-        <div class="row voiceActions">
-          <button id="importVoice" type="button" class="outline">导入离线归档</button>
-          <button id="downloadVoice" class="outline">下载语音包</button>
+      <div id="modelEffortMount"></div>
+      <label class="setting" id="verifyGoalBox" hidden for="verifyGoal">用决策模型核对任务结果<input type="checkbox" id="verifyGoal"></label>
+      <label id="preferences" for="instructions">自定义模型指令
+        <textarea placeholder="例如：每次只执行一步，用中文回答" id="instructions" maxlength="1200" rows="2"></textarea></label>
+      <div id="stateObserverBox" class="settingsSubcard">
+        <label class="setting" for="stateObserver">长任务屏幕事件摘要观察<input type="checkbox" id="stateObserver" autocomplete="off"></label>
+        <div class="setting" id="observerLocalRow" hidden>
+          <label for="observerLocalProvider">本机摘要服务</label>
+          <select id="observerLocalProvider" autocomplete="off">
+            <option value="">仅规则摘要</option>
+            <option value="ollama">Ollama</option>
+            <option value="lmstudio">LM Studio</option>
+          </select>
         </div>
+        <label class="wfField" id="observerLocalModelRow" for="observerLocalModel" hidden>本机摘要模型
+          <input id="observerLocalModel" type="text" maxlength="128" autocomplete="off" spellcheck="false" placeholder="可选模型 ID">
+        </label>
       </div>
-      <p id="voiceNote" role="status" hidden></p>
-      <div id="mirrorOption" class="disclosure" hidden>
-        <button id="mirrorRetry" class="setupLink">尝试第三方镜像</button>
-        <span>镜像站会收到你的 IP 地址和公开下载链接。下载后仍会校验文件。</span>
+      <div class="setting" id="alignmentModeBox">
+        <label for="experimentalAlignmentMode">实验性落点对齐</label>
+        <select id="experimentalAlignmentMode" autocomplete="off">
+          <option value="baseline_veto">保守否决（默认）</option>
+          <option value="snap_point">吸附中心点（需复核）</option>
+          <option value="snap_bbox">吸附边界框（需复核）</option>
+        </select>
       </div>
       <details id="liveBox" hidden>
         <summary>实时语音<span id="liveBadge"></span></summary>
@@ -626,132 +833,63 @@
         <label class="setting" id="liveScreenRow" for="liveScreenToggle">共享选区画面（允许受控桌面动作）<input type="checkbox" id="liveScreenToggle" autocomplete="off" disabled></label>
         <p id="liveNote" role="status"></p>
       </details>
-      <details id="advanced">
-        <summary>语音与操作选项<span id="advancedMode"></span></summary>
-        <div class="setting" id="speechLangBox" hidden><label for="speechLanguage">识别语言</label>
-          <select id="speechLanguage" autocomplete="off">
-            <option value="zh">中文 (zh)</option>
-            <option value="en">English (en)</option>
-            <option value="bn">বাংলা · 孟加拉语 (bn)</option>
-            <option value="hi">हिन्दी · 印地语 (hi)</option>
-            <option value="pl">Polski · 波兰语 (pl)</option>
-            <option value="auto">自动识别 · 多语 (auto)</option>
-          </select></div>
-        <div class="setting" id="speechPackBox" hidden><label for="speechPack">离线语音引擎</label>
-          <select id="speechPack" autocomplete="off">
-            <option value="zh-en">中英流式 · Zipformer (134 MB · 默认)</option>
-            <option value="qwen3">高精度中英多语 · Qwen3-ASR 0.6B + VAD (838 MB · Apache-2.0)</option>
-            <option value="multilingual">多语言离线 · Whisper Base + VAD (198 MB · MIT)</option>
-          </select></div>
-        <p id="speechPackNote" hidden></p>
-        <label id="speechHotwordsBox" for="speechHotwords" hidden>语音热词（可选，逗号分隔）
-          <input id="speechHotwords" type="text" maxlength="500" autocomplete="off" placeholder="例如：京me, 飞书, Turbo, PR">
+      </section>
+      <section id="settingsPanelExtensions" class="settingsGroup" role="tabpanel" aria-labelledby="tabExtensions" data-settings-panel="extensions" hidden>
+      <details id="preferencesDrawer" open>
+        <summary>偏好与语音记忆</summary>
+        <div id="preferencesMount"></div>
+      </details>
+      <details id="quickActionsDrawer">
+        <summary>快捷动作与收藏</summary>
+        <div id="qaPanelMount"></div>
+      </details>
+      <details id="companionDrawer">
+        <summary>桌面伙伴</summary>
+        <div id="companionPreviewRoot"></div>
+      </details>
+      <details id="documentToolsDrawer">
+        <summary>本地文档工具（Office / PDF）</summary>
+        <div class="row extToolbar">
+          <button id="openDocToolsDialogBtn" type="button" class="outline">独立窗口打开文档工具</button>
+        </div>
+        <div id="documentToolsMount"></div>
+      </details>
+      <details id="calendarToolsDrawer">
+        <summary>日历与提醒草稿</summary>
+        <p id="calendarToolsNote" class="launchNote">从选中文字或页面内容提取日程，核对时区与冲突后写入系统日历或导出 .ics。</p>
+        <div class="row extToolbar">
+          <button id="openCalendarPreviewBtn" type="button" class="outline">打开日历草稿预览</button>
+        </div>
+      </details>
+      <div id="backgroundBrowserBox" hidden>
+        <label class="setting" for="backgroundBrowser">
+          <span class="settingTitle"><span>实验性后台浏览器检索</span><em class="expBadge">实验功能</em></span>
+          <input type="checkbox" id="backgroundBrowser" autocomplete="off" aria-describedby="backgroundBrowserNote">
         </label>
-        <div class="setting" id="micDeviceBox" hidden><label for="micDevice">麦克风</label>
-          <select id="micDevice"><option value="">系统默认</option></select></div>
-        <div class="setting" id="voiceTriggerBox" hidden><label for="voiceTriggerMode">语音触发方式</label>
-          <select id="voiceTriggerMode">
-            <option value="toggle">按键切换（默认）</option>
-            <option value="ptt">面板内按住说话（PTT）</option>
-          </select></div>
-        <p id="pttNote" hidden></p>
-        <div id="shortcutsSection" hidden>
-          <label class="setting" id="globalPttEnabledRow" for="globalPttEnabled">启用全局按住说话（不抢焦点）<input type="checkbox" id="globalPttEnabled" autocomplete="off" aria-describedby="globalPttNote"></label>
-          <p id="globalPttNote" role="status"></p>
-          <div class="shortcutList">
-            <div class="setting shortcutRow" id="shortcutRowGlobalPtt">
-              <label for="recordGlobalPtt">全局按住说话</label>
-              <button id="recordGlobalPtt" type="button" class="outline shortcutBtn" data-shortcut-slot="globalPtt"></button>
-            </div>
-            <div class="setting shortcutRow" id="shortcutRowVoiceToggle">
-              <label for="recordVoiceToggle">开始 / 停止语音</label>
-              <button id="recordVoiceToggle" type="button" class="outline shortcutBtn" data-shortcut-slot="voiceToggle"></button>
-            </div>
-            <div class="setting shortcutRow" id="shortcutRowEmergencyStop">
-              <label for="recordEmergencyStop">紧急停止</label>
-              <button id="recordEmergencyStop" type="button" class="outline shortcutBtn" data-shortcut-slot="emergencyStop"></button>
-            </div>
-            <div class="setting shortcutRow" id="shortcutRowControlNumbers" hidden>
-              <label for="recordControlNumbers">控件编号</label>
-              <button id="recordControlNumbers" type="button" class="outline shortcutBtn" data-shortcut-slot="controlNumbers"></button>
-            </div>
-          </div>
-          <p id="shortcutError" role="alert" hidden></p>
-          <div class="between shortcutActions">
-            <span id="shortcutHint">点击后按下组合键录制</span>
-            <button id="resetShortcuts" type="button" class="outline">恢复默认快捷键</button>
-          </div>
-        </div>
-        <label class="setting" id="speechWarmupBox" for="speechWarmup" hidden>待命时预热本地语音<input type="checkbox" id="speechWarmup" checked autocomplete="off"></label>
-        <div id="ttsSection" hidden>
-          <label class="setting" for="ttsEnabled">本机离线语音播报<input type="checkbox" id="ttsEnabled" autocomplete="off" aria-describedby="ttsNote"></label>
-          <label class="setting" id="ttsHeadphonesBox" for="ttsHeadphones" hidden>耳机模式（允许开口打断播报）<input type="checkbox" id="ttsHeadphones" autocomplete="off" aria-describedby="ttsNote"></label>
-          <p id="ttsNote"></p>
-        </div>
-        <div class="setting"><label id="speedLabel" for="speed">鼠标速度</label>
-          <button id="fastVoice" type="button" hidden aria-describedby="incrementalNote">启用快速 + 边说边规划</button>
-          <select id="speed"><option value="slow">慢速</option><option value="normal">适中</option><option value="fast">快速</option></select></div>
-        <div id="incrementalBox" hidden>
-          <label class="setting" for="incremental">边说边规划<input type="checkbox" id="incremental" autocomplete="off" aria-describedby="incrementalNote"></label>
-          <p id="incrementalNote"></p>
-          <div id="continuousBox" hidden>
-            <label class="setting" for="continuous">逐句执行<input type="checkbox" id="continuous" autocomplete="off" aria-describedby="continuousNote"></label>
-            <p id="continuousNote">用“然后”“接着”或“then”分隔步骤。你还在说时，应用可以先执行明确的画布操作、屏幕标注和滚动指令。桌面点击仍需你确认。已执行的操作不会自动撤销。</p>
-            <div id="prelocateBox" hidden>
-              <label class="setting" for="prelocate">提前定位屏幕控件<input type="checkbox" id="prelocate" autocomplete="off" aria-describedby="prelocateNote"></label>
-              <p id="prelocateNote">打开麦克风时，即使还没说话，也会将所选范围的一张截图发给同一模型，可能产生 API 费用。控件位置在本机缓存约 30 秒。实际点击仍需你确认。</p>
-            </div>
-          </div>
-        </div>
-        <label class="setting" id="quickBox" for="quick" hidden>本地快捷指令<input type="checkbox" id="quick" checked></label>
-        <label class="setting" id="ocrBox" for="localOcr" hidden>本地文字定位<input type="checkbox" id="localOcr"></label>
-        <label class="setting" for="guide">只标注，不操作<input type="checkbox" id="guide"></label>
-        <div id="askPolicyBox" hidden>
-          <div class="setting">
-            <label for="askPolicy">审批档位</label>
-            <select id="askPolicy" autocomplete="off" aria-describedby="askPolicyNote">
-              <option value="always">每次询问</option>
-              <option value="smart">智能审批（推荐）</option>
-              <option value="turbo">Turbo（仅本次生效）</option>
-            </select>
-          </div>
-          <p id="askPolicyNote"></p>
-        </div>
-        <label class="setting" id="moveTakeoverBox" hidden for="moveTakeover">移动鼠标即接管<input type="checkbox" id="moveTakeover"></label>
-        <label class="setting" id="verifyGoalBox" hidden for="verifyGoal">用决策模型核对任务结果<input type="checkbox" id="verifyGoal"></label>
-        <label id="preferences" for="instructions">自定义模型指令
-          <textarea placeholder="例如：每次只执行一步，用中文回答" id="instructions" maxlength="1200" rows="2"></textarea></label>
-        <div id="mcpBridgeBox" hidden>
-          <label class="setting" for="mcpBridge">允许本机 MCP 自动发现<input type="checkbox" id="mcpBridge" autocomplete="off" aria-describedby="mcpBridgeNote"></label>
-          <p id="mcpBridgeNote" role="status"></p>
-        </div>
-      </details>
-      <details id="residentBox" hidden>
-        <summary>托盘与启动选项<span id="traySummary"></span></summary>
-        <label class="setting" id="trayEnabledRow" for="trayEnabled">关闭窗口时常驻系统托盘<input type="checkbox" id="trayEnabled" autocomplete="off"></label>
-        <label class="setting" id="openAtLoginRow" for="openAtLogin" hidden>开机静默自启<input type="checkbox" id="openAtLogin" autocomplete="off"></label>
-        <label class="setting" id="listenOnRevealRow" for="listenOnReveal">唤出时自动开始听<input type="checkbox" id="listenOnReveal" autocomplete="off"></label>
-        <p id="trayNote"></p>
-        <p id="hotkeyStatus" role="status" hidden></p>
-      </details>
-      <details id="doctorBox" hidden>
-        <summary>环境与权限自检</summary>
-        <div id="doctorList"></div>
-        <button id="refreshDoctor" type="button" class="outline">重新检查</button>
-      </details>
-      <div class="setting" id="updateBox" hidden>
-        <span id="updateLabel">软件更新</span>
-        <div class="row">
-          <button id="checkUpdate" type="button" class="outline">检查更新</button>
-          <button id="applyUpdate" type="button" class="solid" hidden>重启并更新</button>
-        </div>
+        <p id="backgroundBrowserNote">默认关闭。仅在独立无登录临时浏览器中执行只读查询，每次建连前需确认目标域名与查询词，不复用个人浏览器数据，失败时绝不回退到前台操作。</p>
       </div>
-      <label class="setting" id="autoUpdateBox" for="autoUpdate" hidden>自动检查更新<input type="checkbox" id="autoUpdate"></label>
-      <p id="updateNote" role="status" hidden></p>
-      <div class="setting" id="reopenLaunchBox" hidden>
-        <span id="reopenLaunchLabel">欢迎引导</span>
-        <button id="reopenLaunch" type="button" class="outline">重新打开欢迎引导</button>
+      <div id="macBackgroundBox" class="settingsSubcard" hidden>
+        <div class="between">
+          <strong>macOS 后台辅助操作</strong>
+          <button id="diagnoseMacBgBtn" type="button" class="outline">诊断后台能力</button>
+        </div>
+        <p id="macBgSummary" class="launchNote" role="status"></p>
       </div>
+      <div id="isolatedWorkflowBox" class="settingsSubcard" hidden>
+        <div class="between">
+          <strong>隔离后台工作流</strong>
+          <div class="row">
+            <button id="startIsolatedAgenda" type="button" class="outline">议程示例</button>
+            <button id="startIsolatedQuotes" type="button" class="outline">报价示例</button>
+          </div>
+        </div>
+        <p id="isolatedWorkflowNote" class="launchNote" role="status"></p>
+      </div>
+      <div id="mcpBridgeBox" hidden>
+        <label class="setting" for="mcpBridge">允许本机 MCP 自动发现<input type="checkbox" id="mcpBridge" autocomplete="off" aria-describedby="mcpBridgeNote"></label>
+        <p id="mcpBridgeNote" role="status"></p>
+      </div>
+      </section>
       <div class="disclosure" id="notice" aria-live="polite"></div>
       <div class="between">
         <button id="forget"><i data-icon="reset"></i>重置记忆</button>
@@ -825,8 +963,23 @@
       <hr>
       <div id="selectionAnswer" dir="auto" style="white-space:pre-wrap;overflow:auto;max-height:150px;overflow-wrap:anywhere"></div>
     </aside>
+    <div id="privacyBanner" class="privacyBanner" role="alert" hidden></div>
+    <div id="preferenceProposalHost" class="proposalHost" hidden></div>
+    <div id="qaPermBanner" class="qaPermBanner" role="alert" hidden></div>
+    <div id="qaFillCardMount"></div>
+    <div id="oneShotGuideSlot" hidden></div>
     <div id="feedback" role="status" aria-live="polite" hidden>
-      <div id="activePreferences" hidden style="max-height:66px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:#375578"></div>
+      <div id="activePrefsBar" class="activePrefsBar" hidden>
+        <div id="activePreferences" hidden style="max-height:66px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:#375578"></div>
+        <div class="row activePrefsActions">
+          <button id="skipPrefsOnceBtn" type="button" class="outline compactBtn">这次不用</button>
+          <button id="managePrefsBtn" type="button" class="outline compactBtn">管理偏好</button>
+        </div>
+      </div>
+      <div id="yieldNotice" hidden></div>
+      <div id="followUpBanner" class="followUpBanner" role="status" hidden></div>
+      <div id="stallNotice" class="stallNotice" role="status" hidden></div>
+      <div id="progressHost"></div>
       <div class="statusHead">
         <span id="indicator"></span><span id="status"></span>
         <button id="dismiss" class="icon" title="收起"><i data-icon="close"></i></button>
@@ -867,6 +1020,9 @@
         <button id="resume" class="solid" hidden><span id="resumeLabel">继续执行</span><i data-icon="play"></i></button>
       </div>
     </div>
+    <div id="capsuleHost"></div>
+    <div id="qaCapsuleMount"></div>
+    <div id="micStatusHost" hidden></div>
     <div id="panel">
       <div class="deskbar">
         <span id="grip"><i data-icon="drag"></i></span>
@@ -880,15 +1036,21 @@
           <option value="turbo">Turbo（自动发送）</option>
         </select>
         <button id="panelLive" title="实时语音状态" hidden></button>
+        <button id="oneShotToggle" type="button" title="只教下一步与读屏建议">只教我</button>
+        <button id="deskDocTools" type="button" title="本地文档工具（Office / PDF）">文档</button>
+        <button id="deskCalendar" type="button" title="日历草稿预览">日历</button>
         <button id="panelWorkflows" type="button" title="工作流"><i data-icon="list"></i></button>
+        <button id="narrowCapsule" type="button" title="收窄为胶囊">胶囊</button>
+        <button id="hideToTrayBtn" type="button" title="隐藏到托盘" hidden>隐藏</button>
         <button id="erase" title="清除标注"><i data-icon="eraser"></i></button>
         <button id="leave" title="退出控制">退出 <kbd>Esc ×2</kbd></button>
       </div>
       <form id="compose">
         <button type="button" class="logo" id="config" title="控制设置"><i data-icon="logo"></i><i data-icon="tune"></i></button>
-        <input id="prompt" maxlength="2500" autocomplete="off" spellcheck="false" aria-label="发送指令" placeholder="说出或输入你想做的事…">
+        <input id="prompt" maxlength="2500" autocomplete="off" spellcheck="false" aria-label="发送指令" placeholder="说出或输入你想做的事…" data-status="idle" data-has-draft="false">
         <button type="button" id="wfFinish" class="outline" hidden></button>
-        <span id="voiceStage" role="status" hidden></span>
+        <span id="voiceTranscript" role="status" aria-live="polite" hidden></span>
+        <span id="voiceStage" role="status" aria-live="polite" hidden></span>
         <button type="button" id="stopTts" class="icon" title="停止播报" hidden><i data-icon="stop"></i></button>
         <button type="button" id="mic" class="icon" title="开始说话" aria-pressed="false">
           <i data-icon="mic"></i><span class="wave" hidden><b></b><b></b><b></b><b></b><b></b></span>
@@ -909,10 +1071,15 @@
     <div class="row shortcuts">
       <button id="setupVoice" hidden><i data-icon="mic"></i>设置语音</button>
       <button id="guideDesktop" hidden><i data-icon="circle"></i>试试桌面标注</button>
+      <button id="studioCapsuleBtn" type="button" title="收窄为胶囊">胶囊模式</button>
+      <button id="studioGuideBtn" type="button" title="只教下一步与读屏建议">只教我</button>
+      <button id="studioDocsBtn" type="button" title="本地文档工具（Office / PDF）">文档预览</button>
+      <button id="studioCalendarBtn" type="button" title="日历草稿预览">日历预览</button>
       <button id="workflowsBtn" type="button"><i data-icon="list"></i>工作流</button>
       <button id="more"><i data-icon="tune"></i>设置</button>
     </div>
   </footer>
+  <div id="companionRoot"></div>
 </main>
 <script type="module" src="./app.mjs"></script>
 </body>

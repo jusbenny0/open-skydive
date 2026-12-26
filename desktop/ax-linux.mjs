@@ -1438,6 +1438,8 @@ export function linuxAxApi(koffiRef = null) {
   let rectStruct = null
   let initState = null
   let ownsInit = false
+  let bus = null
+  let pump = null
   let lastWindow = null
   let token = null
   let closed = false
@@ -1466,6 +1468,7 @@ export function linuxAxApi(koffiRef = null) {
       fns = {
         init: lib.func('int atspi_init()'),
         exit: lib.func('int atspi_exit()'),
+        getBus: lib.func('void *atspi_get_a11y_bus()'),
         setTimeout: lib.func(
           'void atspi_set_timeout(int val, int startup_time)',
         ),
@@ -1504,6 +1507,9 @@ export function linuxAxApi(koffiRef = null) {
         hitAtPoint: lib.func(
           'void *atspi_component_get_accessible_at_point(void *comp, int x, int y, int ctype, _Inout_ void **err)',
         ),
+        iterate: glib.func(
+          'int g_main_context_iteration(void *context, int may_block)',
+        ),
         errorFree: glib.func('void g_error_free(void *err)'),
         ref: gobject.func('void *g_object_ref(void *obj)'),
         unref: gobject.func('void g_object_unref(void *obj)'),
@@ -1525,9 +1531,31 @@ export function linuxAxApi(koffiRef = null) {
       ownsInit = result === 0
       initState = ownsInit || result === 1
       if (initState) fns.setTimeout(500, 200)
+      if (ownsInit) {
+        bus = fns.getBus()
+        // Nothing else runs the GLib loop in the reader process, so signals
+        // would pile up between reads.
+        pump = setInterval(drain, 250)
+        pump.unref()
+      }
     } catch {
       initState = false
     }
+    return initState
+  }
+
+  function drain() {
+    try {
+      for (let i = 0; i < 1000 && fns.iterate(null, 0); i++);
+    } catch {}
+  }
+
+  // A dropped connection is replaced by atspi_get_a11y_bus(), but libatspi keeps
+  // reading through the old one and cannot be initialized again after use.
+  function busAlive() {
+    if (!ensureInit()) return false
+    if (ownsInit && koffiRef.address(fns.getBus()) !== koffiRef.address(bus))
+      initState = false
     return initState
   }
 
@@ -1542,7 +1570,7 @@ export function linuxAxApi(koffiRef = null) {
 
   return {
     isSupported: () => load(),
-    isAvailable: () => ensureInit(),
+    isAvailable: () => busAlive(),
     sessionType: sessionKind,
     onScreenWindows() {
       if (closed || sessionKind() === 'wayland') return null
@@ -1728,6 +1756,7 @@ export function linuxAxApi(koffiRef = null) {
     close() {
       if (closed) return
       closed = true
+      clearInterval(pump)
       if (x11Stack) {
         x11Stack.close()
         x11Stack = null

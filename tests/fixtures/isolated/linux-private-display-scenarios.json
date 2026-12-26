@@ -1,0 +1,187 @@
+{
+  "source": "tools/isolated-workflow (Linux bwrap + Xvfb private display scenarios for agenda & quotes)",
+  "cases": [
+    {
+      "workflow": "agenda",
+      "scenario": "normal",
+      "raw": {
+        "name": "normal",
+        "workflow": "agenda",
+        "approved": 4,
+        "submits": 1,
+        "draft": { "slot": "evening", "title": "Practical Color Theory" },
+        "outcome": "verified"
+      },
+      "expected": {
+        "outcome": "verified",
+        "isolation": "preserved",
+        "reason": "effect-observed",
+        "dispatched": true,
+        "category": "none",
+        "saveEvents": 1
+      }
+    },
+    {
+      "workflow": "agenda",
+      "scenario": "stop",
+      "raw": {
+        "name": "stop",
+        "workflow": "agenda",
+        "approved": 3,
+        "submits": 0,
+        "outcome": "stopped",
+        "lateApprovalIgnored": true
+      },
+      "expected": {
+        "outcome": "stopped",
+        "isolation": "preserved",
+        "reason": "user-stopped",
+        "dispatched": false,
+        "category": "none",
+        "saveEvents": 0
+      }
+    },
+    {
+      "workflow": "agenda",
+      "scenario": "limit",
+      "raw": {
+        "name": "limit",
+        "workflow": "agenda",
+        "approved": 3,
+        "submits": 0,
+        "outcome": "stopped",
+        "lateApprovalIgnored": true
+      },
+      "expected": {
+        "outcome": "stopped",
+        "isolation": "preserved",
+        "reason": "step-limit",
+        "dispatched": false,
+        "category": "none",
+        "saveEvents": 0
+      }
+    },
+    {
+      "workflow": "agenda",
+      "scenario": "duplicate",
+      "raw": {
+        "name": "duplicate",
+        "workflow": "agenda",
+        "approved": 5,
+        "submits": 2,
+        "draft": { "slot": "evening", "title": "Practical Color Theory" },
+        "outcome": "duplicate detected"
+      },
+      "expected": {
+        "outcome": "failed",
+        "isolation": "preserved",
+        "reason": "duplicate-save",
+        "dispatched": true,
+        "category": "none",
+        "saveEvents": 2
+      }
+    },
+    {
+      "workflow": "agenda",
+      "scenario": "display-loss",
+      "raw": {
+        "name": "display-loss",
+        "workflow": "agenda",
+        "approved": 3,
+        "submits": null,
+        "outcome": "stopped before save"
+      },
+      "expected": {
+        "outcome": "stopped",
+        "isolation": "preserved",
+        "reason": "display-lost",
+        "dispatched": false,
+        "category": "session-terminated",
+        "saveEvents": 0
+      }
+    },
+    {
+      "workflow": "agenda",
+      "scenario": "lost-result",
+      "raw": {
+        "name": "lost-result",
+        "workflow": "agenda",
+        "approved": 4,
+        "submits": null,
+        "outcome": "unknown"
+      },
+      "expected": {
+        "outcome": "unknown",
+        "isolation": "unknown",
+        "reason": "verification-lost",
+        "dispatched": true,
+        "category": "session-terminated",
+        "saveEvents": null
+      }
+    },
+    {
+      "workflow": "quotes",
+      "scenario": "normal",
+      "raw": {
+        "name": "normal",
+        "workflow": "quotes",
+        "approved": 7,
+        "submits": 1,
+        "draft": {
+          "id": "PO-142",
+          "vendor": "Cedar",
+          "total": 387,
+          "rationale": "8 x $45 + $27 = $387, arrives in 2 business days"
+        },
+        "outcome": "verified"
+      },
+      "expected": {
+        "outcome": "verified",
+        "isolation": "preserved",
+        "reason": "effect-observed",
+        "dispatched": true,
+        "category": "none",
+        "saveEvents": 1
+      }
+    },
+    {
+      "workflow": "quotes",
+      "scenario": "stop",
+      "raw": {
+        "name": "stop",
+        "workflow": "quotes",
+        "approved": 6,
+        "submits": 0,
+        "outcome": "stopped",
+        "lateApprovalIgnored": true
+      },
+      "expected": {
+        "outcome": "stopped",
+        "isolation": "preserved",
+        "reason": "user-stopped",
+        "dispatched": false,
+        "category": "none",
+        "saveEvents": 0
+      }
+    },
+    {
+      "workflow": "quotes",
+      "scenario": "lost-result",
+      "raw": {
+        "name": "lost-result",
+        "workflow": "quotes",
+        "approved": 7,
+        "submits": null,
+        "outcome": "unknown"
+      },
+      "expected": {
+        "outcome": "unknown",
+        "isolation": "unknown",
+        "reason": "verification-lost",
+        "dispatched": true,
+        "category": "session-terminated",
+        "saveEvents": null
+      }
+    }
+  ]
+}

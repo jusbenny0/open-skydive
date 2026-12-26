@@ -238,13 +238,38 @@ test(
         },
       })
       await fx.run()
-      assert.equal(fx.requests.length, reason === 'focus' ? 1 : 3)
+      assert.equal(fx.requests.length, reason === 'focus' ? 1 : 9)
+      assert.ok(fx.requests.every(({ signal }) => signal.aborted))
       assert.equal(fx.session.state.phase, reason === 'focus' ? 'paused' : 'error')
       assert.deepEqual(fx.inputs, [])
       fx.session.stop()
     }
   },
 )
+
+test('only the fresh plan runs when a loading screen settles after several retries', bounded, async () => {
+  for (const reason of ['body', 'target']) {
+    const fx = setup(
+      (task) => {
+        if (fx.requests.length <= 4) {
+          queueMicrotask(() => fx.watchers.at(-1).invalidate(reason))
+          return new Promise(() => {})
+        }
+        return task.history.length ? [done] : [click]
+      },
+      {
+        publish(state, session) {
+          if (state.phase === 'review') queueMicrotask(() => session.review(state.id, true))
+        },
+      },
+    )
+    await fx.run()
+    assert.equal(fx.requests.length, 6)
+    assert.ok(fx.requests.slice(0, 4).every(({ signal }) => signal.aborted))
+    assert.deepEqual(fx.inputs, [click])
+    assert.equal(fx.session.state.phase, 'done')
+  }
+})
 
 test(
   'a verified goal cancels the generator and does not consume an unclaimed candidate',

@@ -73,7 +73,7 @@ export function questionKind(text) {
     return 'clarify'
   // A document can be the object of an edit. Quoted or reported
   // controls ("Click the Resume button") never qualify as edits.
-  if (/\bresume\b|继续/i.test(text) &&
+  if (/\bresume\b|继续/i.test(phrase) &&
       !/^(?:(?:edit|update|revise) my resume|(?:open |打开\s*)resume\.\w+)[.!。！]?$/i.test(text))
     return 'clarify'
   if (/^(?:ok(?:ay)?|yes|no|maybe|hmm|嗯+|好吧|好的?)$/i.test(q))

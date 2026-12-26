@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "bad-script",
+  "name": "Bad Script Skin",
+  "states": {
+    "idle": "evil.svg"
+  }
+}

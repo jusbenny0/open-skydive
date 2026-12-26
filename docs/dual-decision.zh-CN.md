@@ -43,4 +43,6 @@
 
 自定义服务需要兼容 `/v1/decisions` 的选择题与定位框协议。其他协议可在[决策模型入口](../desktop/decision-provider.mjs)注册适配器。TypeSafe 的[图像](https://docs.typesafe.ai/images)和[定位框](https://docs.typesafe.ai/primitives/box)仍处于实验阶段；测试主机请求官方接口返回 HTTP 451，Jev 仅完成离线协议测试。
 
+若自定义决策服务是通用对话模型的单 token logprob 读数（而不是专门训练的决策模型），含多步日期、时区、单位换算、累计阈值的选择题不能只靠一次前向读字母：在 JevBench public（231 题）的 temporal_numeric 组上，1-token 读数 15 题只答对 6 题，9 道错题的 top 概率为 0.756–0.948（全部 ≥0.75，提高阈值拦不住）。按题干关键词识别出这类题，先跑一步开思考（`reasoning_effort=high`）的分步计算，再把结论带给字母读数，同一组 15 题答对 14 题（中位 10.8 s/题，其余题仍为单阶段约 0.4 s）。整卷 231 题：204/231（easy 48/48、original 69/72、hard 87/111）；参照 Qwen3.8-27B INT4 在 v1-decisions-vllm logit 后端（同样关闭思考）为 199/231（easy 1.000、original 0.931、hard 0.730）。
+
 [40 次逐条结果](benchmarks/dual-decision.json) · [测试复现](testing.md#voice-control-of-a-separate-chromium-browser) · [配置示例](../.env.example)

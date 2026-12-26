@@ -277,6 +277,113 @@ for (const provider of ['Gemini', 'OpenAI']) {
     assert.equal(live.liveGoal.snapshot(), undefined)
   })
 
+  async function sayFinal({ say, commit, socket }, text) {
+    if (provider === 'OpenAI') return say(text)
+    await commit()
+    await socket.deliver({ serverContent: { inputTranscription: { text, finished: true } } })
+  }
+
+  for (const [phrase, goal] of [
+    ['Use Active instead. Continue.', 'Click Active'],
+    ['改成进行中，继续。', '点击进行中'],
+    ['Switch that to “In Progress”. Please resume!', 'Click In Progress'],
+    ['换为“进行中”，请继续。', '点击进行中'],
+  ]) {
+    test(provider + ' reviews a correction and resume in one utterance: ' + phrase, async (t) => {
+      const fixture = await connect(t, provider)
+      const { live, say, propose, frame, session, events, settled } = fixture
+      await say('Choose Completed')
+      await propose('original', 'Click Completed')
+      const previous = session.state.id
+      live.interrupt()
+      await say('Wait. What did you just click?')
+      await propose('question', 'Click Completed')
+      const before = frame()
+      await sayFinal(fixture, phrase)
+      assert.equal(live.status().paused, null)
+      assert.notEqual(live.frameContext.frameId, before)
+      session.config.askPolicy = 'turbo'
+      await propose('old-frame', goal, undefined, before)
+      await propose('old-target', 'Click Completed')
+      await propose('replacement', goal)
+      assert.equal(session.state.phase, 'review')
+      assert.notEqual(session.state.id, previous)
+      session.review(previous, true)
+      await tick()
+      assert.deepEqual(events, ['proposal original', 'silence', 'proposal replacement'])
+      session.review(session.state.id, true)
+      await settled()
+      await tick()
+      await propose('repeat', goal)
+      assert.deepEqual(events, ['proposal original', 'silence', 'proposal replacement', 'click'])
+    })
+  }
+
+  test(provider + ' requires a click for a resumed selection even with a matching goal', async (t) => {
+    const fixture = await connect(t, provider)
+    const { live, propose, events, session } = fixture
+    await propose('original', 'Choose Completed')
+    live.interrupt()
+    await sayFinal(fixture, 'Use Active instead. Continue.')
+    const click = { name: 'click', x: 100, y: 100 }
+    const type = { name: 'type', text: 'Active' }
+    for (const [id, actions] of [
+      ['type', [type]], ['mixed', [click, type]], ['key', [{ name: 'key', key: 'enter' }]],
+      ['hover', [{ name: 'move', x: 800, y: 600 }, click]],
+      ['send', [{ ...click, messageReview: { recipient: 'Alice', text: 'Hello' } }]],
+      ['done', [{ name: 'done', text: 'done' }]],
+    ]) {
+      await propose(id, 'Click Active', actions)
+      assert.deepEqual(events, ['proposal original', 'silence'], id)
+    }
+    await propose('correct', 'Click Active', [click, { name: 'done', text: 'done' }])
+    assert.equal(session.state.phase, 'review')
+    assert.deepEqual(events, ['proposal original', 'silence', 'proposal correct'])
+  })
+
+  test(provider + ' cannot revive the old target after a questioned correction', async (t) => {
+    for (const phrase of [
+      'Use Active instead. Continue?', 'Use Active instead? Continue.', 'Use Active instead Continue?',
+      '改成进行中？继续。', '改成进行中，继续吗？',
+    ]) {
+      const fixture = await connect(t, provider)
+      const { live, propose, events, say } = fixture
+      await propose('original', 'Choose Completed')
+      live.interrupt()
+      await sayFinal(fixture, phrase)
+      await say('Continue')
+      await propose('old', 'Click Completed')
+      assert.equal(live.status().paused?.unclearIntent, true, phrase)
+      assert.deepEqual(events, ['proposal original', 'silence', '请重新说明目标'])
+      await sayFinal(fixture, 'Use Archived instead. Continue.')
+      await propose('new', 'Click Archived')
+      assert.equal(events.at(-1), 'proposal new')
+    }
+  })
+
+  test(provider + ' keeps ambiguous or withdrawn corrections paused even with a resume cue', async (t) => {
+    for (const phrase of [
+      'Use Active instead. Continue?', 'Use that instead. Continue.', 'Use Active instead. Do not continue.',
+      'Use Active instead. Continue. Stop.', 'Use Active and send instead. Continue.',
+      'Use which instead. Continue.', 'Use Continue instead. Continue.', 'Use Cancel instead. Continue.',
+      'Use Continue now instead. Continue.',
+      'Use "Active instead. Continue.', '改成“进行中，继续。', 'Use something instead. Continue.',
+      'Use something else instead. Continue.', 'Use nothing instead. Continue.', '改成随便，继续。',
+      'Use the Continue button instead. Continue.', '改成哪项，继续。', '改成继续按钮，继续。',
+      '改成进行中，继续吗？', '改成那个，继续', '改成删除，继续', '改成进行中，先别继续', '点击继续，继续',
+    ]) {
+      const fixture = await connect(t, provider)
+      const { live, propose, events } = fixture
+      await propose('original', 'Choose Completed')
+      live.interrupt()
+      await sayFinal(fixture, phrase)
+      assert.ok(live.status().paused, phrase)
+      await propose('obsolete', 'Click Completed')
+      await propose('early', 'Click Active')
+      assert.deepEqual(events, ['proposal original', 'silence'], phrase)
+    }
+  })
+
   async function correctSelection(t, correction, resume = '继续') {
     const fixture = await connect(t, provider)
     const { live, session, say, propose, events } = fixture
@@ -435,22 +542,28 @@ for (const provider of ['Gemini', 'OpenAI']) {
 
   test(provider + ' asks for verification instead of repeating a possible input', async (t) => {
     const entered = Promise.withResolvers()
-    const { live, session, events, propose, say } = await connect(t, provider, {
+    const fixture = await connect(t, provider, {
       async perform(a, cfg, signal) {
         events.push(a.name)
         entered.resolve()
         await new Promise((resolve) => signal.addEventListener('abort', resolve))
       },
     })
+    const { live, session, events, propose, say } = fixture
     await propose('first', 'Choose Completed')
     session.review(session.state.id, true)
     await entered.promise
     live.interrupt()
-    await say('Continue')
-    await propose('retry', 'Choose Completed')
+    await sayFinal(fixture, 'Use Active instead. Continue.')
+    assert.ok(live.status().paused)
+    await propose('replacement', 'Click Active')
     assert.equal(live.liveGoal.snapshot().effects[0].status, 'uncertain')
     assert.deepEqual(events.slice(0, 3), ['proposal first', 'click', 'silence'])
     assert.equal(events.length, 4)
+    assert.match(events.at(-1), /核对/)
+    await say('Continue')
+    await propose('retry', 'Choose Completed')
+    assert.equal(events.length, 5)
     assert.match(events.at(-1), /核对/)
   })
 
@@ -581,6 +694,102 @@ test('Gemini starts a new utterance after silence without carrying an unfinished
   assert.deepEqual(events, ['proposal old', 'silence', 'proposal fresh'])
 })
 
+test('Gemini waits for the end of a split selection even across another audio block', async (t) => {
+  for (const [prefix, suffix, goal, finished] of [
+    ['Use Active instead. ', 'Continue.', 'Click Active', false],
+    ['改成进行中，', '继续。', '点击进行中'],
+    ['Switch that to Active. Please ', 'resume!', 'Click Active'],
+    ['改成进行中，继续', '吗？', null],
+    ['Use that instead. ', 'Continue.', null],
+  ]) {
+    const { live, commit, socket, propose, events } = await connect(t, 'Gemini')
+    await propose('original', 'Choose Completed')
+    live.interrupt()
+    await commit()
+    const part = (text, finished) => socket.deliver({ serverContent: { inputTranscription: { text, finished } } })
+    await part(prefix, finished)
+    assert.ok(live.status().paused)
+    live.pushAudio(new Float32Array(1600).fill(0.25))
+    await part(suffix, true)
+    if (!goal) {
+      assert.equal(live.status().paused?.unclearIntent, true, prefix)
+      continue
+    }
+    await propose('replacement', goal)
+    assert.deepEqual(events, ['proposal original', 'silence', 'proposal replacement'], prefix)
+  }
+})
+
+test('Gemini does not join an unfinished correction across a new speech onset', async (t) => {
+  const { live, commit, socket, propose, events } = await connect(t, 'Gemini')
+  await propose('original', 'Choose Completed')
+  live.interrupt()
+  await commit()
+  await socket.deliver({ serverContent: { inputTranscription: { text: 'Use Active instead. ', finished: false } } })
+  live.pushAudio(new Float32Array(1600))
+  await commit()
+  await socket.deliver({ serverContent: { inputTranscription: { text: 'Continue.', finished: true } } })
+  assert.ok(live.status().paused)
+  await propose('premature', 'Click Active')
+  assert.deepEqual(events, ['proposal original', 'silence'])
+})
+
+test('Gemini remembers a speech boundary through an unmarked middle fragment', async (t) => {
+  const { live, commit, socket, propose, events } = await connect(t, 'Gemini')
+  await propose('original', 'Choose Completed')
+  live.interrupt()
+  await commit()
+  const part = (text, finished) => socket.deliver({ serverContent: { inputTranscription: { text, finished } } })
+  await part('Use Active ', false)
+  live.pushAudio(new Float32Array(1600))
+  await commit()
+  await part('instead. ')
+  live.pushAudio(new Float32Array(1600).fill(0.25))
+  await part('Continue.', true)
+  assert.ok(live.status().paused)
+  await propose('premature', 'Click Active')
+  assert.deepEqual(events, ['proposal original', 'silence'])
+})
+
+test('Gemini keeps an interim veto between a selection and Continue', async (t) => {
+  const { live, say, socket, propose } = await connect(t, 'Gemini')
+  await propose('original', 'Choose Completed')
+  live.interrupt()
+  await say('Use Active instead. ')
+  live.pushAudio(new Float32Array(1600).fill(0.25))
+  await socket.deliver({ serverContent: { inputTranscription: { text: 'Do not ', finished: false } } })
+  await socket.deliver({ serverContent: { inputTranscription: { text: 'Continue.', finished: true } } })
+  assert.equal(live.status().paused?.unclearIntent, true)
+})
+
+test('Gemini keeps an unmarked correction for a separate continuation', async (t) => {
+  const { live, say, propose, events } = await connect(t, 'Gemini')
+  await propose('original', 'Choose Completed')
+  live.interrupt()
+  await say('Use Active instead. Continue.')
+  assert.ok(live.status().paused)
+  await say('Continue')
+  await propose('replacement', 'Click Active')
+  assert.deepEqual(events, ['proposal original', 'silence', 'proposal replacement'])
+})
+
+test('Gemini does not resume from a provisional compound correction', async (t) => {
+  for (const finished of [false, undefined]) {
+    const { live, commit, socket, propose, events } = await connect(t, 'Gemini')
+    await propose('original', 'Choose Completed')
+    live.interrupt()
+    await commit()
+    const part = (text, finished) => socket.deliver({ serverContent: { inputTranscription: { text, finished } } })
+    await part('Use Active instead. Continue', finished)
+    assert.ok(live.status().paused)
+    await propose('premature', 'Click Active')
+    await part('?', true)
+    await propose('question', 'Click Active')
+    assert.equal(live.status().paused?.unclearIntent, true)
+    assert.deepEqual(events, ['proposal original', 'silence'])
+  }
+})
+
 test('Gemini waits for the whole correction from a single voice onset', async (t) => {
   const { live, say, propose, commit, socket, events, session } = await connect(t, 'Gemini')
   await propose('old', 'Choose Completed')
@@ -663,6 +872,112 @@ for (const provider of ['Gemini', 'OpenAI']) {
     assert.equal(session.state.phase, 'review')
     assert.deepEqual(events.filter((event) => event.startsWith('proposal ')), ['proposal original', 'proposal correct-target'])
     assert.equal(events.includes('click'), false)
+  })
+
+  test(provider + ' retries a failed panel capture with only the new correction', async (t) => {
+    const { live, session, socket, say, propose, events } = await connect(t, provider)
+    await say('Choose Completed')
+    await propose('original', 'Click Completed')
+    live.interrupt()
+
+    const before = socket.sent.length
+    function userTexts() {
+      return socket.sent.slice(before).flatMap(({ realtimeInput, item }) => {
+        if (realtimeInput?.text != null) return [realtimeInput.text]
+        return item?.content?.filter((part) => part.type === 'input_text').map((part) => part.text) ?? []
+      })
+    }
+
+    const capture = live.handlers.onFreshFrame
+    const failure = new Error('Capture failed')
+    live.handlers.onFreshFrame = async () => { throw failure }
+    try {
+      await assert.rejects(live.continuePaused({ revision: 'Choose Archived' }), (error) => error === failure)
+    } finally {
+      live.handlers.onFreshFrame = capture
+    }
+    assert.equal(live.status().paused.goal, 'Choose Completed')
+    assert.deepEqual(userTexts(), [])
+
+    session.config.askPolicy = 'turbo'
+    await live.continuePaused({ revision: 'Choose Active' })
+    assert.equal(live.status().paused, null)
+    assert.deepEqual(userTexts(), ['Choose Active'])
+    await propose('stale', 'Click Archived')
+    await propose('retry', 'Click Active')
+    assert.deepEqual(
+      events.filter((event) => event.startsWith('proposal ')),
+      ['proposal original', 'proposal retry'],
+    )
+    assert.equal(session.state.phase, 'review')
+    assert.equal(events.includes('click'), false)
+  })
+
+  test(provider + ' retires a panel correction when speech finishes during capture', async (t) => {
+    const { live, say, propose, socket, frame, events, session } = await connect(t, provider)
+    await say('Choose Completed')
+    await propose('old', 'Click Completed')
+    live.interrupt()
+    const gate = Promise.withResolvers()
+    const capture = live.handlers.onFreshFrame
+    live.handlers.onFreshFrame = async () => {
+      await gate.promise
+      frame()
+    }
+    const pending = live.continuePaused({ revision: 'Choose Archived' })
+    if (provider === 'Gemini') {
+      live.pushAudio(new Float32Array(1600).fill(0.25))
+      await socket.deliver({ serverContent: { inputTranscription: { text: 'Use Active instead.', finished: true } } })
+    } else await say('Use Active instead.')
+    assert.equal(live.status().paused.goal, 'Use Active instead.')
+    gate.resolve()
+    await assert.rejects(pending, /重新下令/)
+    assert.equal(socket.sent.some((m) => m.realtimeInput?.text || m.item?.content?.[0]?.type === 'input_text'), false)
+    assert.equal(live.status().paused.goal, 'Use Active instead.')
+    live.handlers.onFreshFrame = capture
+    await propose('early', 'Click Active')
+    await say('Continue')
+    await propose('stale', 'Click Archived')
+    await propose('fresh', 'Click Active')
+    assert.deepEqual(events.filter((e) => e.startsWith('proposal ')), ['proposal old', 'proposal fresh'])
+    assert.equal(session.state.phase, 'review')
+  })
+
+  test(provider + ' pauses again on local speech before a continuation response arrives', async (t) => {
+    const { live, say, propose, events, session } = await connect(t, provider)
+    await say('Choose Completed')
+    await propose('old', 'Click Completed')
+    live.interrupt()
+    await say('Continue')
+    assert.equal(live.status().paused, null)
+    live.pushAudio(new Float32Array(1279).fill(0.25))
+    assert.equal(live.status().paused, null)
+    live.pushAudio(new Float32Array(1).fill(0.25))
+    await propose('late', 'Click Completed')
+    assert.equal(events.includes('proposal late'), false)
+    assert.equal(live.status().paused?.goal, 'Choose Completed')
+    await say('Use Active instead.')
+    live.pushAudio(new Float32Array(1600))
+    await say('Continue')
+    await propose('fresh', 'Click Active')
+    assert.equal(session.state.phase, 'review')
+    assert.equal(events.includes('proposal fresh'), true)
+  })
+
+  test(provider + ' shows the paused goal on server speech onset before any transcript', async (t) => {
+    const { live, socket, say, propose, events } = await connect(t, provider)
+    await say('Choose Completed')
+    await propose('old', 'Click Completed')
+    live.interrupt()
+    await live.continuePaused()
+    let paused
+    live.handlers.onState = (state) => { paused = state.paused }
+    await socket.deliver(provider === 'Gemini'
+      ? { voiceActivity: { type: 'ACTIVITY_START', audioOffset: '2s' } }
+      : { type: 'input_audio_buffer.speech_started', item_id: 'next' })
+    assert.equal(paused?.goal, 'Choose Completed')
+    await propose('late', 'Click Completed')
+    assert.equal(events.includes('proposal late'), false)
   })
 
   test(provider + ' dismisses the paused goal and cancels a pending capture without sending text', async (t) => {

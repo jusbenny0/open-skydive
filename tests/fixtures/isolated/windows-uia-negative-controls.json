@@ -1,0 +1,113 @@
+{
+  "source": "tools/background-uia/README.md (Windows 11 Home 10.0.26300 AMD64 125% DPI, #327)",
+  "cases": [
+    {
+      "id": "win11-cooperative-focus-theft",
+      "description": "Recorded Windows 11 device run: InvokePattern.Invoke() stole foreground focus even on a cooperative provider.",
+      "report": {
+        "scenario": "cooperative",
+        "uiaCalls": 1,
+        "counterDelta": 1,
+        "outcome": "verified",
+        "foregroundText": "a",
+        "targetTextEmpty": true,
+        "pointerMoved": false,
+        "foregroundEvents": ["deactivated"],
+        "targetEvents": ["activated"],
+        "winEventSwitches": 2,
+        "sampledFocusLosses": 6,
+        "finalFocused": false,
+        "verificationTimedOut": false
+      },
+      "expected": {
+        "pass": false,
+        "isolation": "lost",
+        "outcome": "verified",
+        "category": "window-activated",
+        "dispatched": true,
+        "negativeControl": false
+      }
+    },
+    {
+      "id": "win11-activate-negative-control",
+      "description": "Recorded Windows 11 negative control: transient activation detected and focus recovered before final check.",
+      "report": {
+        "scenario": "activate",
+        "uiaCalls": 1,
+        "counterDelta": 1,
+        "outcome": "verified",
+        "foregroundText": "ac",
+        "targetTextEmpty": true,
+        "pointerMoved": false,
+        "foregroundEvents": ["deactivated", "activated"],
+        "targetEvents": ["activated", "deactivated"],
+        "winEventSwitches": 2,
+        "sampledFocusLosses": 7,
+        "finalFocused": true,
+        "verificationTimedOut": false
+      },
+      "expected": {
+        "pass": true,
+        "isolation": "lost",
+        "outcome": "verified",
+        "category": "window-activated",
+        "dispatched": true,
+        "negativeControl": true
+      }
+    },
+    {
+      "id": "win11-stop-baseline",
+      "description": "Recorded Windows 11 stop baseline: zero UIA calls, zero counter delta, preserved isolation.",
+      "report": {
+        "scenario": "stop",
+        "uiaCalls": 0,
+        "counterDelta": 0,
+        "outcome": "stopped",
+        "foregroundText": "ac",
+        "targetTextEmpty": true,
+        "pointerMoved": false,
+        "foregroundEvents": [],
+        "targetEvents": [],
+        "winEventSwitches": 0,
+        "sampledFocusLosses": 0,
+        "finalFocused": true,
+        "verificationTimedOut": false
+      },
+      "expected": {
+        "pass": true,
+        "isolation": "preserved",
+        "outcome": "stopped",
+        "category": "none",
+        "dispatched": false,
+        "negativeControl": false
+      }
+    },
+    {
+      "id": "win11-unknown-timeout-with-focus-theft",
+      "description": "Recorded Windows 11 unknown run: verification timed out with zero retries (1 call), isolation still lost.",
+      "report": {
+        "scenario": "unknown",
+        "uiaCalls": 1,
+        "counterDelta": 1,
+        "outcome": "uncertain",
+        "foregroundText": "a",
+        "targetTextEmpty": true,
+        "pointerMoved": false,
+        "foregroundEvents": ["deactivated"],
+        "targetEvents": ["activated"],
+        "winEventSwitches": 2,
+        "sampledFocusLosses": 29,
+        "finalFocused": false,
+        "verificationTimedOut": true
+      },
+      "expected": {
+        "pass": false,
+        "isolation": "lost",
+        "outcome": "unknown",
+        "category": "window-activated",
+        "dispatched": true,
+        "negativeControl": false
+      }
+    }
+  ]
+}

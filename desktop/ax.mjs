@@ -1,3 +1,5 @@
+import { fork } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { Worker } from 'node:worker_threads'
 import { isAxClick } from '../src/actions.mjs'
@@ -656,12 +658,37 @@ function roundMs(n) {
   return Math.round(n * 100) / 100
 }
 
+// libatspi keeps global state and attaches its D-Bus connections to the default
+// GLib context, which Chromium iterates on the main thread. A worker thread would
+// race with it, so the Linux reader runs in its own process.
+export class AxProcess {
+  constructor(url) {
+    const child = fork(fileURLToPath(url), ['--ax-process'], {
+      execArgv: [],
+      // Requests may carry Infinity, which JSON turns into null.
+      serialization: 'advanced',
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+    })
+    this.child = child
+    this.on = child.on.bind(child)
+    this.once = child.once.bind(child)
+    this.postMessage = (msg) => void child.send(msg)
+  }
+
+  terminate() {
+    return new Promise((resolve) => {
+      this.child.once('exit', resolve)
+      if (!this.child.kill('SIGKILL')) resolve()
+    })
+  }
+}
+
 // Isolated single-inflight AX collector. Never blocks the main thread, skips
 // while busy or stalled, drops late results after timeout, and recovers once
 // the worker finishes without spawning extra workers.
 export function createAxCollector({
   platform = process.platform,
-  WorkerType = Worker,
+  WorkerType = platform === 'linux' ? AxProcess : Worker,
   workerUrl = new URL('./ax-worker.mjs', import.meta.url),
   workerData = { platform },
   defaultBudgetMs,
@@ -718,6 +745,16 @@ export function createAxCollector({
       inFlight = null
       stalled = false
       warmed = true
+      if (msg.result?.reason === 'atspi_unavailable') {
+        // libatspi cannot recover in place. Start a new process now, so the next
+        // read does not spend its budget on that.
+        worker = null
+        warmed = false
+        void w.terminate?.()
+        try {
+          ensureWorker()
+        } catch {}
+      }
       if (active.settled) {
         // Late response after timeout/abort: discard without overwriting current state.
         return

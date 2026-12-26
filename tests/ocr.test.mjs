@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createOcrReader, readBoxes, mergeBoxes, recognize, tesseractEnv } from '../desktop/ocr.mjs'
+import { bindTextClick, createOcrReader, matchingLabels, readBoxes, mergeBoxes, recognize, resolveLabel, tesseractEnv } from '../desktop/ocr.mjs'
+import { ocrTarget } from '../src/actions.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
 import { screenRows, resolveTextActions, textPlan } from '../desktop/text-model.mjs'
 
@@ -9,6 +10,60 @@ const sample =
 test('OCR groups adjacent words and scales to the model viewport', () => {
   assert.deepEqual(readBoxes(sample), [{ text: 'Save note', x: 259, y: 658, width: 99, height: 23 }])
   assert.throws(() => readBoxes(''))
+})
+// Word boxes from Tesseract 5.5.0 with eng+chi_sim, --psm 11, on a 900x200 image of 新建文件夹 at 22 px.
+const splitFolder = [
+  '1\t1\t0\t0\t0\t0\t0\t0\t900\t200\t-1\t',
+  '5\t1\t1\t1\t1\t1\t61\t82\t20\t21\t96.728279\t新',
+  '5\t1\t1\t1\t1\t2\t90\t82\t43\t21\t93.084412\t建文',
+  '5\t1\t1\t1\t1\t3\t138\t83\t9\t20\t93.146339\t件',
+  '5\t1\t1\t1\t1\t4\t158\t82\t11\t21\t59.134148\t夹',
+].join('\n')
+const tsvLine = (words) =>
+  ['1\t1\t0\t0\t0\t0\t0\t0\t900\t200\t-1\t']
+    .concat(words.map((word, i) => `5\t1\t1\t1\t1\t${i + 1}\t${60 + i * 50}\t80\t40\t20\t95\t${word}`))
+    .join('\n')
+test('OCR joins Chinese and Japanese runs that Tesseract splits into words', () => {
+  const [box] = readBoxes(splitFolder)
+  assert.deepEqual(box, { text: '新建文件夹', x: 128, y: 463, width: 120, height: 105 })
+  assert.equal(resolveLabel({ label: '新建文件夹', gesture: 'click' }, [box]).x, box.x)
+  const text = (...words) => readBoxes(tsvLine(words))[0].text
+  assert.equal(text('ファイル', 'を', '開く'), 'ファイルを開く')
+  assert.equal(text('你好', '，', '世界', '。'), '你好，世界。')
+})
+test('OCR keeps the spaces of English, Korean and mixed labels', () => {
+  const text = (...words) => readBoxes(tsvLine(words))[0].text
+  assert.equal(text('打开', 'Chrome'), '打开 Chrome')
+  assert.equal(text('새', '폴더', '만들기'), '새 폴더 만들기')
+  assert.equal(matchingLabels('Save note', [{ text: 'Savenote' }]).length, 0)
+  assert.equal(matchingLabels('새 폴더', [{ text: '새폴더' }]).length, 0)
+})
+test('label matching ignores spaces next to Chinese text and still reports duplicates', () => {
+  for (const [label, text] of [['第3页', '第 3 页'], ['打开Chrome', '打开 Chrome'], ['新建 文件夹', '新建文件夹']])
+    assert.equal(matchingLabels(label, [{ text }]).length, 1)
+  assert.equal(matchingLabels('打开 Google Chrome', [{ text: '打开 GoogleChrome' }]).length, 0)
+  const boxes = [{ text: '新 建文件夹' }, { text: '新建文件夹' }]
+  assert.throws(() => resolveLabel({ label: '新建文件夹', gesture: 'click' }, boxes), /多个相同/)
+})
+test('two page controls with the same normalized name are rejected even when a click points at one center', () => {
+  const spaced = { text: '第 ３ 页', x: 120, y: 300, width: 60, height: 20 }
+  const plain = { text: '第3页', x: 420, y: 300, width: 40, height: 20 }
+  const boxes = [spaced, plain]
+  assert.equal(matchingLabels('第3页', boxes).length, 2)
+  assert.throws(() => resolveLabel({ label: '第3页', gesture: 'click' }, boxes), /多个相同/)
+
+  // The coordinates identify one center, but its label still names both controls.
+  for (const box of boxes)
+    assert.throws(() => bindTextClick({ name: 'click', x: box.x, y: box.y }, boxes), /多个相同/)
+
+  // Without the second box the click keeps the observed center, label and review prompt.
+  const click = bindTextClick({ name: 'click', x: spaced.x, y: spaced.y }, [spaced])
+  assert.equal(click.name, 'click')
+  assert.equal(click.x, spaced.x)
+  assert.equal(click.y, spaced.y)
+  assert.equal(click[ocrTarget], '第 ３ 页')
+  assert.equal(click.review, 'OCR · 第 ３ 页')
+  assert.deepEqual(resolveLabel({ label: '第3页', gesture: 'click' }, [spaced]), click)
 })
 test('resolved references stay bound to the observed controls', () => {
   const targets = { t0: readBoxes(sample)[0] }

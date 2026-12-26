@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 使用模拟 Win32 API 和 Windows 驱动。
+ * [OUTPUT]: 验证原生焦点、窗口归属和输入事件。
+ * [POS]: 区分空前台与无法确认归属的窗口。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
 // All event delivery is captured by this fake user32 implementation, including
 // on Windows. No test reads the real keyboard, moves a cursor or opens a window.
 import test from 'node:test'
@@ -184,6 +190,42 @@ function fixture({
   return { env, monitor, driver, api }
 }
 
+test('Windows identifies only desktop icon lists owned by the shell at the physical point', () => {
+  const { driver, api, env } = fixture()
+  const pos = { x: 20, y: 42 }
+  const classes = new Map([[5, 'WorkerW'], [6, 'SHELLDLL_DefView'], [7, 'SysListView32']])
+  api.shell = () => 4
+  api.windowAt = (pt) => {
+    assert.deepEqual(pt, { x: 30, y: 63 })
+    return 7
+  }
+  api.ancestor = (id, kind) => kind === 2 ? 5 : id - 1
+  api.className = (id) => classes.get(id)
+  env.focused = 7n
+  const hit = { id: '5:' + env.pid, list: '7:' + env.pid, x: 30, y: 63, focused: true }
+  assert.deepEqual(driver.desktopTargetAt(pos), hit)
+  classes.set(5, 'Progman')
+  api.physicalPosition = () => ({ x: 30, y: 63 })
+  assert.deepEqual(driver.desktopTargetAt(), hit)
+  api.physicalPosition = () => null
+  assert.equal(driver.desktopTargetAt(), null)
+  env.focused = 8n
+  assert.equal(driver.desktopTargetAt(pos).focused, false)
+  for (const id of [5, 6, 7]) {
+    const original = classes.get(id)
+    classes.set(id, 'CabinetWClass')
+    assert.equal(driver.desktopTargetAt(pos), null)
+    classes.set(id, original)
+    api.owner = (hwnd) => hwnd === id ? env.pid + 1 : env.pid
+    assert.equal(driver.desktopTargetAt(pos), null)
+    api.owner = () => env.pid
+  }
+  api.shell = () => 0
+  assert.equal(driver.desktopTargetAt(pos), null)
+  driver.close()
+  assert.equal(driver.desktopTargetAt(pos), null)
+})
+
 test('Win64 mouse coordinates use SendInput virtual-desktop normalization, including during drags', () => {
   const { env, driver } = fixture()
   driver.button('left', true)
@@ -228,8 +270,47 @@ test('one native sample distinguishes the panel, an unknown window, and the exte
   env.active = 20n
   assert.deepEqual(driver.focusState(panel), { panel: true, external: null })
   env.active = 0n
+  assert.deepEqual(driver.focusState(panel), { panel: false, external: null, noForeground: true })
+  env.active = 5n
+  env.pid = 0
   assert.deepEqual(driver.focusState(panel), { panel: false, external: null })
-  assert.equal(reads, 3)
+  env.pid = process.pid
+  assert.deepEqual(driver.focusState(panel), { panel: false, external: null })
+  assert.equal(reads, 5)
+})
+
+test('Windows ignores minimized bounds and restores only the reviewed window before activation', () => {
+  const { env, driver, api } = fixture()
+  const target = driver.foreground()
+  env.active = 2n
+  let minimized = true
+  const calls = []
+  api.isIconic = () => minimized
+  api.windowRect = () => calls.push('bounds')
+  api.showWindow = (hwnd, mode) => {
+    calls.push(['restore', hwnd, mode])
+    minimized = false
+  }
+  api.activate = hwnd => {
+    calls.push(['activate', hwnd])
+    return true
+  }
+  assert.equal(driver.windowBounds(target), null)
+  driver.activate(target)
+  assert.deepEqual(calls, [['restore', 5n, 9], ['activate', 5n]])
+
+  minimized = true
+  api.showWindow = () => {}
+  assert.throws(() => driver.activate(target), /取消输入/)
+  api.showWindow = () => {
+    minimized = false
+    env.pid++
+  }
+  assert.throws(() => driver.activate(target), /取消输入/)
+  api.showWindow = () => calls.push('stale restore')
+  minimized = true
+  assert.throws(() => driver.activate(target), /取消输入/)
+  assert.equal(calls.length, 2)
 })
 
 test('Windows checks ownership before restoring focus and rejects its own windows', async () => {

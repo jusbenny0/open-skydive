@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "darwin:bundle:com.1password.1password",
+      "platform": "darwin",
+      "mode": "exclude",
+      "displayName": "1Password",
+      "bundleId": "com.1password.1password",
+      "executablePath": "/Applications/1Password.app/Contents/MacOS/1Password",
+      "reason": "密码管理器禁止观察与执行",
+      "updatedAt": "2026-12-26T08:00:00.000Z"
+    },
+    {
+      "id": "darwin:bundle:com.apple.notes",
+      "platform": "darwin",
+      "mode": "observe-only",
+      "displayName": "Notes",
+      "bundleId": "com.apple.Notes",
+      "executablePath": "/System/Applications/Notes.app/Contents/MacOS/Notes",
+      "reason": "个人备忘录仅允许观察",
+      "updatedAt": "2026-12-26T08:00:00.000Z"
+    },
+    {
+      "id": "win32:exe:c:\\program files\\bank\\vault.exe",
+      "platform": "win32",
+      "mode": "exclude",
+      "displayName": "Bank Vault",
+      "executablePath": "C:\\Program Files\\Bank\\vault.exe",
+      "reason": "银行应用排除",
+      "updatedAt": "2026-12-26T08:00:00.000Z"
+    },
+    {
+      "id": "linux:desktop:org.keepassxc.keepassxc",
+      "platform": "linux",
+      "mode": "exclude",
+      "displayName": "KeePassXC",
+      "desktopId": "org.keepassxc.KeePassXC",
+      "wmClass": "KeePassXC",
+      "reason": "密码库排除",
+      "updatedAt": "2026-12-26T08:00:00.000Z"
+    }
+  ]
+}

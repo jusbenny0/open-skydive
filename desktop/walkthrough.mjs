@@ -130,17 +130,45 @@ function normalizeHighlight(raw, fallbackLabel) {
   return null
 }
 
+function defaultExitMessage(reason, lang) {
+  if (reason === 'revoked') {
+    return lang === 'zh'
+      ? '共享权限或授权范围已撤销，引导教学已退出。'
+      : 'Permission or sharing scope was revoked. Guide exited.'
+  }
+  if (reason === 'app_switched') {
+    return lang === 'zh'
+      ? '已切换到其他应用，旧标注已撤回，引导教学已退出。'
+      : 'Switched to another application. Annotation cleared and guide exited.'
+  }
+  if (reason === 'occluded') {
+    return lang === 'zh'
+      ? '目标区域被遮挡，已撤回标注并退出引导。'
+      : 'Target area is occluded. Annotation cleared and guide exited.'
+  }
+  if (reason === 'target_renamed') {
+    return lang === 'zh'
+      ? '目标控件名称已变化，已退出引导以避免误导。'
+      : 'Target control name changed. Guide exited to avoid ambiguity.'
+  }
+  return defaultPausedMessage(lang)
+}
+
 function inferPauseReason(text) {
   const lower = String(text || '').toLowerCase()
+  if (/revoked|permission[_ ]denied|撤权|权限已撤销|无权限/.test(lower)) return 'revoked'
+  if (/app[_ ]switch|switched app|different app|切换应用|已切换应用/.test(lower)) return 'app_switched'
+  if (/occlud|obscur|covered|遮挡/.test(lower)) return 'occluded'
+  if (/target[_ ]renamed|renamed|label changed|改名|重命名/.test(lower)) return 'target_renamed'
   if (/wrong[_ ]panel|unrelated|错误面板|无关面板|其他标签/.test(lower)) return 'wrong_panel'
-  if (/hidden|not visible|找不到|未找到|被遮挡|隐藏/.test(lower)) return 'target_hidden'
+  if (/hidden|not visible|找不到|未找到|隐藏/.test(lower)) return 'target_hidden'
   return 'ambiguous'
 }
 
 function stripStatusPrefix(text) {
   return cleanText(
     String(text || '').replace(
-      /^(?:complete|done|paused|blocked|uncertain|ambiguous|wrong_panel|target_hidden|已完成|已暂停|暂停|无法确认)\s*[:：-]?\s*/i,
+      /^(?:complete|done|paused|blocked|uncertain|ambiguous|wrong_panel|target_hidden|occluded|app_switched|target_renamed|revoked|已完成|已暂停|暂停|无法确认)\s*[:：-]?\s*/i,
       '',
     ),
     260,
@@ -383,6 +411,13 @@ function formatGoalPayload(goal, revisions) {
 export class GuidedWalkthrough {
   #generationId = 0
   #controller = null
+  #waitController = null
+  #activitySeq = 0
+  #overlayRetracted = false
+  #pendingExit = null
+  #lockedAppId = null
+  #exitOnAppSwitch = true
+  #cancelReason = null
 
   constructor({
     observe,
@@ -423,6 +458,10 @@ export class GuidedWalkthrough {
 
   #bump(reason = 'cancelled') {
     this.#generationId++
+    this.#cancelReason = reason
+    const wait = this.#waitController
+    this.#waitController = null
+    if (wait && !wait.signal.aborted) wait.abort(reason)
     const prev = this.#controller
     this.#controller = null
     if (prev && !prev.signal.aborted) prev.abort(new DOMException(reason, 'AbortError'))
@@ -459,6 +498,49 @@ export class GuidedWalkthrough {
     return this.cancel(reason)
   }
 
+  // Retract stale highlights immediately when the user clicks, scrolls, or
+  // switches windows, and wake the loop to verify the next step or exit cleanly.
+  notifyActivity(event) {
+    const type = typeof event === 'string' ? event : event?.type
+    if (!this.#controller || !type) return { handled: false, retracted: false }
+    if (type === 'revoked') {
+      this.cancel('revoked')
+      return { handled: true, retracted: true, action: 'exit', reason: 'revoked' }
+    }
+    const appSwitched =
+      (type === 'app-switch' && event?.verify !== true) ||
+      (type === 'window-change' &&
+        this.#exitOnAppSwitch &&
+        this.#lockedAppId &&
+        event?.appId &&
+        event.appId !== this.#lockedAppId)
+    if (type === 'occluded' || type === 'target-renamed' || appSwitched) {
+      const reason =
+        type === 'target-renamed' ? 'target_renamed' : type === 'occluded' ? 'occluded' : 'app_switched'
+      this.overlay({ name: 'clear' })
+      this.#overlayRetracted = true
+      this.#activitySeq++
+      this.#pendingExit = {
+        reason,
+        message: typeof event === 'object' ? cleanText(event.message, 260) : '',
+      }
+      const wait = this.#waitController
+      this.#waitController = null
+      if (wait && !wait.signal.aborted) wait.abort(reason)
+      return { handled: true, retracted: true, action: 'exit', reason }
+    }
+    if (type === 'click' || type === 'scroll' || type === 'window-change' || type === 'app-switch') {
+      this.overlay({ name: 'clear' })
+      this.#overlayRetracted = true
+      this.#activitySeq++
+      const wait = this.#waitController
+      this.#waitController = null
+      if (wait && !wait.signal.aborted) wait.abort('activity:' + type)
+      return { handled: true, retracted: true, action: 'recheck', type }
+    }
+    return { handled: false, retracted: false }
+  }
+
   async run({
     goal,
     revisions = null,
@@ -467,8 +549,16 @@ export class GuidedWalkthrough {
     completedSteps = [],
     signal: parentSignal,
     update,
+    appId = null,
+    exitOnAppSwitch = true,
   }) {
     const gen = this.#bump(resumed ? 'resume' : 'start')
+    this.#activitySeq = 0
+    this.#overlayRetracted = false
+    this.#pendingExit = null
+    this.#lockedAppId = appId ?? null
+    this.#exitOnAppSwitch = exitOnAppSwitch !== false
+    this.#cancelReason = null
     const localController = (this.#controller = new AbortController())
     const signal = parentSignal ? AbortSignal.any([parentSignal, localController.signal]) : localController.signal
     const onParentAbort = () => {
@@ -491,7 +581,62 @@ export class GuidedWalkthrough {
           ? 'Checking your current progress on screen…'
           : 'Inspecting the current screen…'
 
-    const finishCancelled = () => ({ status: 'cancelled', generationId: gen, completedSteps })
+    const finishCancelled = () => ({
+      status: 'cancelled',
+      ...(this.#cancelReason && this.#cancelReason !== 'cancelled' ? { reason: this.#cancelReason } : {}),
+      generationId: gen,
+      completedSteps,
+    })
+
+    const consumePendingExit = (step) => {
+      if (!this.#pendingExit) return null
+      const exit = this.#pendingExit
+      this.#pendingExit = null
+      this.#emitOverlay(gen, signal, { name: 'clear' })
+      return {
+        status: 'paused',
+        reason: exit.reason,
+        message: exit.message || defaultExitMessage(exit.reason, language),
+        ...(step ? { step: publicStep(step) } : {}),
+        completedSteps,
+        generationId: gen,
+      }
+    }
+
+    const checkObservation = (obs, step) => {
+      if (obs?.revoked === true) {
+        this.#cancelReason = 'revoked'
+        this.#emitOverlay(gen, signal, { name: 'clear' })
+        return { status: 'cancelled', reason: 'revoked', generationId: gen, completedSteps }
+      }
+      if (obs?.occluded === true) {
+        this.#emitOverlay(gen, signal, { name: 'clear' })
+        return {
+          status: 'paused',
+          reason: 'occluded',
+          message: defaultExitMessage('occluded', language),
+          ...(step ? { step: publicStep(step) } : {}),
+          completedSteps,
+          generationId: gen,
+        }
+      }
+      if (obs?.appId != null && obs.appId !== '') {
+        if (!this.#lockedAppId) {
+          this.#lockedAppId = obs.appId
+        } else if (this.#exitOnAppSwitch && obs.appId !== this.#lockedAppId) {
+          this.#emitOverlay(gen, signal, { name: 'clear' })
+          return {
+            status: 'paused',
+            reason: 'app_switched',
+            message: defaultExitMessage('app_switched', language),
+            ...(step ? { step: publicStep(step) } : {}),
+            completedSteps,
+            generationId: gen,
+          }
+        }
+      }
+      return null
+    }
 
     try {
       if (!this.#isCurrent(gen, signal)) return finishCancelled()
@@ -509,11 +654,17 @@ export class GuidedWalkthrough {
 
       // Initial or resumed fresh observation loop (allows at most 2 panel dodges).
       for (;;) {
+        const pendingExit = consumePendingExit(null)
+        if (pendingExit) return pendingExit
+        const seqBefore = this.#activitySeq
         const obs = await this.observe(signal, {
           generationId: gen,
           reason: resumed ? 'resume' : 'initial',
         })
         if (!this.#isCurrent(gen, signal)) return finishCancelled()
+        const exitAfterObs = consumePendingExit(null) || checkObservation(obs, null)
+        if (exitAfterObs) return exitAfterObs
+        if (this.#activitySeq !== seqBefore) continue
         lastObservedHash = obs.hash
 
         const raw = await this.inspect(
@@ -529,6 +680,9 @@ export class GuidedWalkthrough {
           signal,
         )
         if (!this.#isCurrent(gen, signal)) return finishCancelled()
+        const exitAfterInspect = consumePendingExit(null)
+        if (exitAfterInspect) return exitAfterInspect
+        if (this.#activitySeq !== seqBefore) continue
         const decision = sanitizeWalkthroughProposal(raw, { language })
 
         if (decision.status === 'movePanel' && this.movePanel && assessMoves < 2) {
@@ -571,6 +725,7 @@ export class GuidedWalkthrough {
           highlight: decision.highlight,
           shownAt: this.now(),
         }
+        this.#overlayRetracted = false
         this.#emitOverlay(gen, signal, { name: 'clear' })
         this.#emitOverlay(gen, signal, currentStep.highlight)
         this.#emitState(gen, signal, update, 'running', currentStep.instruction, {
@@ -597,6 +752,8 @@ export class GuidedWalkthrough {
 
       for (;;) {
         if (!this.#isCurrent(gen, signal)) return finishCancelled()
+        const exitBeforeWait = consumePendingExit(currentStep)
+        if (exitBeforeWait) return exitBeforeWait
         if (
           idlePolls >= this.maxIdlePolls ||
           verifyCallsThisStep >= this.maxVerifyCallsPerStep ||
@@ -617,28 +774,54 @@ export class GuidedWalkthrough {
           }
         }
 
-        const waitMs = this.backoffMs[Math.min(pollIndex, this.backoffMs.length - 1)]
-        pollIndex++
-        idlePolls++
+        let wokeByActivity = this.#overlayRetracted
+        if (!wokeByActivity) {
+          const waitMs = this.backoffMs[Math.min(pollIndex, this.backoffMs.length - 1)]
+          pollIndex++
+          idlePolls++
 
-        try {
-          await this.sleep(waitMs, signal)
-        } catch {
-          if (!this.#isCurrent(gen, signal)) return finishCancelled()
-          throw Error('引导等待中断')
+          const waitController = (this.#waitController = new AbortController())
+          const waitSignal = AbortSignal.any([signal, waitController.signal])
+          try {
+            await this.sleep(waitMs, waitSignal)
+          } catch {
+            if (!this.#isCurrent(gen, signal)) return finishCancelled()
+            if (waitController.signal.aborted) {
+              wokeByActivity = true
+            } else {
+              throw Error('引导等待中断')
+            }
+          } finally {
+            if (this.#waitController === waitController) this.#waitController = null
+          }
         }
         if (!this.#isCurrent(gen, signal)) return finishCancelled()
+        const exitAfterWait = consumePendingExit(currentStep)
+        if (exitAfterWait) return exitAfterWait
 
+        if (wokeByActivity) {
+          pollIndex = 0
+          lastObservedHash = null
+        }
+
+        const seqBefore = this.#activitySeq
         const obs = await this.observe(signal, {
           generationId: gen,
-          reason: 'poll',
+          reason: wokeByActivity ? 'activity' : 'poll',
           stepKey: currentStep.stepKey,
           pollIndex,
         })
         if (!this.#isCurrent(gen, signal)) return finishCancelled()
+        const exitAfterObs = consumePendingExit(currentStep) || checkObservation(obs, currentStep)
+        if (exitAfterObs) return exitAfterObs
+        if (this.#activitySeq !== seqBefore) {
+          lastObservedHash = null
+          continue
+        }
 
-        // Unchanged screen never triggers model verification and never advances a step.
-        if (obs.hash === lastObservedHash) continue
+        // Unchanged screen never triggers model verification and never advances a step
+        // unless a click/scroll/window-change retracted the previous highlight.
+        if (!wokeByActivity && obs.hash === lastObservedHash) continue
         lastObservedHash = obs.hash
         verifyCallsThisStep++
         totalVerifyCalls++
@@ -656,6 +839,12 @@ export class GuidedWalkthrough {
           signal,
         )
         if (!this.#isCurrent(gen, signal)) return finishCancelled()
+        const exitAfterInspect = consumePendingExit(currentStep)
+        if (exitAfterInspect) return exitAfterInspect
+        if (this.#activitySeq !== seqBefore) {
+          lastObservedHash = null
+          continue
+        }
 
         const decision = sanitizeWalkthroughProposal(raw, { language, currentStep })
 
@@ -675,6 +864,7 @@ export class GuidedWalkthrough {
             expectedVisibleState: currentStep.expectedVisibleState,
             verifiedAt: this.now(),
           })
+          this.#overlayRetracted = false
           this.#emitOverlay(gen, signal, { name: 'clear' })
           return {
             status: 'complete',
@@ -691,6 +881,7 @@ export class GuidedWalkthrough {
           decision.stepKey !== currentStep.stepKey &&
           decision.expectedVisibleState !== currentStep.expectedVisibleState
         if (decision.status !== 'step' || unverifiedChange) {
+          this.#overlayRetracted = false
           this.#emitOverlay(gen, signal, { name: 'clear' })
           return {
             status: 'paused',
@@ -704,10 +895,12 @@ export class GuidedWalkthrough {
           }
         }
 
-        // Reposition the current hint without changing the instruction or resetting the budget.
+        // Reposition or restore the current hint after retraction without advancing or resetting budget.
         if (!decision.stepEvidence) {
-          if (!sameHighlightGeometry(currentStep.highlight, decision.highlight)) {
+          if (this.#overlayRetracted || !sameHighlightGeometry(currentStep.highlight, decision.highlight)) {
+            const relocated = !sameHighlightGeometry(currentStep.highlight, decision.highlight)
             currentStep.highlight = { ...decision.highlight, label: currentStep.highlight.label }
+            this.#overlayRetracted = false
             this.#emitOverlay(gen, signal, { name: 'clear' })
             this.#emitOverlay(gen, signal, currentStep.highlight)
             this.#emitState(gen, signal, update, 'running', currentStep.instruction, {
@@ -720,7 +913,7 @@ export class GuidedWalkthrough {
               expectedVisibleState: currentStep.expectedVisibleState,
               generationId: gen,
               paused: false,
-              relocated: true,
+              relocated,
             })
           }
           continue
@@ -749,6 +942,7 @@ export class GuidedWalkthrough {
         idlePolls = 0
         verifyCallsThisStep = 0
         panelMovesThisStep = 0
+        this.#overlayRetracted = false
         this.#emitOverlay(gen, signal, { name: 'clear' })
         this.#emitOverlay(gen, signal, currentStep.highlight)
         this.#emitState(gen, signal, update, 'running', currentStep.instruction, {
@@ -770,6 +964,10 @@ export class GuidedWalkthrough {
       throw error
     } finally {
       parentSignal?.removeEventListener('abort', onParentAbort)
+      this.#waitController = null
+      this.#pendingExit = null
+      this.#overlayRetracted = false
+      this.#lockedAppId = null
       if (this.#controller === localController) this.#controller = null
     }
   }

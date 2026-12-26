@@ -2,6 +2,12 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { delay, ocrTarget } from '../src/actions.mjs'
 
+// Tesseract reports pieces of a Chinese or Japanese run as separate words.
+// Korean is left out because its spaces are part of the text.
+const CJK = '[\\p{scx=Han}\\p{scx=Hira}\\p{scx=Kana}，：；！？（）]'
+const spaceBetweenCjk = new RegExp(`(?<=${CJK})\\s+(?=${CJK})`, 'gu')
+const spaceBesideCjk = new RegExp(`(?<=${CJK})\\s+|\\s+(?=${CJK})`, 'gu')
+
 // Local OCR reduces a frame to labeled boxes. Nothing from the child process
 // is persisted, and the model cannot supply a command or a file path.
 export function readBoxes(tsv) {
@@ -42,6 +48,7 @@ export function readBoxes(tsv) {
       text: words
         .map((o) => o.text)
         .join(' ')
+        .replace(spaceBetweenCjk, '')
         .slice(0, 128),
       x: Math.round(((left + right) * 500) / width),
       y: Math.round(((top + bottom) * 500) / height),
@@ -246,7 +253,9 @@ function scan(payload, signal, language, mode, { exec = execFile, env = process.
 }
 
 export function matchingLabels(label, labels) {
-  const clean = (text) => text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
+  // OCR also splits 第3页 into 第 3 页, so a space next to CJK text cannot tell labels apart.
+  const clean = (text) =>
+    text.normalize('NFKC').trim().replace(spaceBesideCjk, '').replace(/\s+/g, ' ').toLowerCase()
   const name = clean(label)
   return labels.filter((b) => clean(b.text) === name)
 }

@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "global": [
+    "Respond concisely in Chinese",
+    "Prefer bullet points for summaries"
+  ],
+  "apps": [
+    ["Mail", ["Formal tone", "Respond concisely in Chinese"]],
+    ["Chat", ["Keep replies under two lines"]]
+  ]
+}

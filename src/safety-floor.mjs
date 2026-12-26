@@ -177,6 +177,11 @@ const HIGH_RISK_EN_RE =
 const HIGH_RISK_ZH_RE =
   /发送|提交|递交|群发|确认下单|提交订单|立即提交|支付|付款|立即付款|去付款|购买|立即购买|下单|结算|转账|汇款|充值|提现|退款|扣款|开通会员|续费|捐款|删除|永久删除|彻底删除|清空|清除全部|清空回收站|清空废纸篓|卸载|格式化|抹掉|销毁|注销账号|注销账户|停用账号|恢复出厂|移到废纸篓|移至废纸篓|发布|公开发布|正式发布|公开分享|对外发布|授权|授予权限|允许访问|同意授权|批准|审批通过|信任证书|安装证书|管理员权限|关闭防火墙|推送|合并分支|部署/
 
+// This exception is for a whole editing note on a focused text field only.
+// Keep destructive verbs gated in labels, recipients and compound instructions.
+const TEXT_EDIT_NOTE_RE =
+  /^(?:(?:delete|remove|erase) (?:the )?(?:typo|extra space|duplicate line)|清空(?:搜索框|输入框)|删除(?:文档里的)?错字)[.!。！]?$/i
+
 export function isHighRiskText(text) {
   if (typeof text !== 'string') return false
   const s = text.trim()
@@ -449,10 +454,18 @@ export function assessSafetyFloor(a, ctx = {}) {
       }
       return isHighRiskText(text) || (turboSend && /\btransfer\b/i.test(text))
     })
+  const editingText =
+    a.name === 'key' &&
+    (a.key === 'backspace' || a.key === 'primary+a') &&
+    !isFlow && !ctx.live &&
+    ctx.focus != null &&
+    ctx.hasAxContext &&
+    ['textbox', 'searchbox'].includes(ctx.axFocusedControl?.role)
   const riskyProse =
     realNonScrollInput &&
     proseTexts.some((text) => {
       if (turboSend && isPlainSend(text)) return false
+      if (editingText && TEXT_EDIT_NOTE_RE.test(text)) return false
       if (turboSession) return isRiskySendProse(text)
       return isHighRiskText(text)
     })

@@ -1,0 +1,78 @@
+{
+  "midFlightTakeover": [
+    { "at": 0, "op": "change", "phase": "thinking" },
+    { "at": 100, "op": "request", "id": "r1" },
+    { "at": 260, "op": "settleRequest", "id": "r1", "usage": { "input_tokens": 300, "output_tokens": 40 } },
+    { "at": 260, "op": "propose", "kind": "type" },
+    { "at": 260, "op": "change", "phase": "review", "kind": "type" },
+    { "at": 460, "op": "dispatch", "kind": "type" },
+    { "at": 460, "op": "change", "phase": "running", "kind": "type" },
+    { "at": 580, "op": "takeOver", "reason": "已由你接管" },
+    { "at": 980, "op": "setAnswer", "text": "已执行 1 步，输入中途被打断，结果未核实。", "unverified": true },
+    { "at": 1280, "op": "sample", "tag": "pausedMidway" },
+    { "at": 1480, "op": "change", "phase": "thinking" },
+    { "at": 1600, "op": "settleStep", "outcome": "verified" },
+    { "at": 1650, "op": "finish", "phase": "done", "meta": { "text": "已完成", "verified": true } }
+  ],
+  "modelRetryAndBudget": [
+    { "at": 0, "op": "budget", "unit": "calls", "limit": 3 },
+    { "at": 0, "op": "change", "phase": "thinking" },
+    { "at": 10, "op": "request", "id": "r1" },
+    { "at": 110, "op": "settleRequest", "id": "r1", "usage": null },
+    { "at": 110, "op": "retry" },
+    { "at": 120, "op": "request", "id": "r2" },
+    { "at": 270, "op": "settleRequest", "id": "r2", "usage": null },
+    { "at": 270, "op": "retry" },
+    { "at": 280, "op": "request", "id": "r3" },
+    { "at": 480, "op": "settleRequest", "id": "r3", "usage": { "input_tokens": 512, "output_tokens": 64 } },
+    { "at": 480, "op": "sample", "tag": "afterRetries" },
+    { "at": 500, "op": "dispatch", "kind": "click" },
+    { "at": 500, "op": "change", "phase": "running", "kind": "click" },
+    { "at": 620, "op": "settleStep", "outcome": "verified" },
+    { "at": 620, "op": "finish", "phase": "done", "meta": { "text": "已完成" } }
+  ],
+  "duplicateFinish": [
+    { "at": 0, "op": "change", "phase": "thinking" },
+    { "at": 150, "op": "dispatch", "kind": "scroll" },
+    { "at": 150, "op": "change", "phase": "running", "kind": "scroll" },
+    { "at": 300, "op": "settleStep", "outcome": "verified" },
+    { "at": 320, "op": "finish", "phase": "done", "meta": { "text": "已完成", "verified": true } },
+    { "at": 900, "op": "finish", "phase": "error", "meta": { "text": "late timeout" } },
+    { "at": 1200, "op": "change", "phase": "done" },
+    { "at": 1500, "op": "propose", "kind": "click" },
+    { "at": 1600, "op": "dispatch", "kind": "click" }
+  ],
+  "stepBuckets": [
+    { "at": 0, "op": "change", "phase": "thinking" },
+    { "at": 100, "op": "dispatch", "kind": "click" },
+    { "at": 100, "op": "change", "phase": "running", "kind": "click" },
+    { "at": 200, "op": "settleStep", "outcome": "verified" },
+    { "at": 250, "op": "propose", "kind": "key" },
+    { "at": 250, "op": "change", "phase": "review", "kind": "key" },
+    { "at": 350, "op": "interruptStep" },
+    { "at": 400, "op": "dispatch", "kind": "type" },
+    { "at": 400, "op": "change", "phase": "running", "kind": "type" },
+    { "at": 520, "op": "settleStep", "outcome": "executed" },
+    { "at": 560, "op": "finish", "phase": "done", "meta": { "text": "已完成" } }
+  ],
+  "privacyRedline": {
+    "forbiddenTokens": [
+      "data:image/png;base64",
+      "s3cr3t-passw0rd",
+      "1Password",
+      "Master Password",
+      "362",
+      "167",
+      "<think>",
+      "chain-of-thought",
+      "sk-live-9999"
+    ],
+    "events": [
+      { "at": 0, "op": "change", "phase": "thinking", "kind": "<think>chain-of-thought plan</think>" },
+      { "at": 50, "op": "propose", "kind": "click (362, 167) 1Password Master Password" },
+      { "at": 100, "op": "dispatch", "kind": "type s3cr3t-passw0rd data:image/png;base64,AAA" },
+      { "at": 150, "op": "pause", "reason": "focused 1Password Master Password at 362,167 sk-live-9999", "nextStep": "type s3cr3t-passw0rd" },
+      { "at": 300, "op": "finish", "phase": "done", "meta": { "text": "已完成" } }
+    ]
+  }
+}

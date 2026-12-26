@@ -295,3 +295,77 @@ With goal verification enabled, if two verified tasks in the same session target
 Focus the target application in desktop mode and enter `/prefs add Use formal tone in email`. Confirm the application name in the dialog. Use `/prefs list` to view preferences for that app, `/prefs remove 1` to delete the first entry, and `/prefs clear` to clear all entries for that app. Up to 5 entries per app, 160 characters each, shared by application name. Preferences are stored in plain text in local app data—do not store secrets.
 
 Single-model typed task planning displays and sends the current app's preferences, re-matching when you switch apps. Voice, Live sessions, Dual, Valen locate and offline shortcuts do not use them, and preferences never alter approval rules for sending or destructive actions. If the preferences file is corrupted, tasks skip it; confirm `/prefs recover` to back up the corrupted file locally and start fresh.
+
+<a id="source-capabilities"></a>
+
+## 7. Source-build capabilities, data flow, platform matrix and turning features off
+
+> Sections 1–6 cover the released **v0.6.5** desktop installers. The features below are available in the **current source checkout** and will ship in a future release. To try them now, clone the repository and run from source:
+>
+> ```sh
+> git clone https://github.com/Valen-Team/open-skydive.git
+> cd open-skydive
+> npm ci
+> npx install-electron
+> npm start
+> ```
+
+### What is new in the source build
+
+- **Target-aware yield, natural follow-ups and stall recovery.** Interrupting a task lets you ask a mid-task question, revise the goal or switch tasks with voice or text; stopping always takes priority. Opt-in **Auto-resume after passive yield** (`autoResumeOnYield`, off by default) waits 3 / 6 / 12 seconds and re-observes a fresh frame before proposing the next step. Repeated no-progress steps pause with a blocker hint and recovery suggestions.
+- **Per-app privacy rules and sensitive window masking.** Assign any local app to **Allow**, **Observe only** (blocks real input) or **Exclude** (masks its window rectangles in screenshots and blocks Accessibility, OCR, text selection, Live sharing and MCP bridge access). Changing rules raises the policy revision and cancels affected pending actions and caches immediately. If visible windows cannot be verified reliably, sharing pauses automatically.
+- **Minimal floating capsule, step progress drawer and optional companion.** Narrow the bar into a compact floating capsule with live status, reply bubble, approval slot and a one-click **Stop** button; hiding to tray still stops capture, mic, Live and bridge access. Expand the progress drawer to inspect dispatched, verified, cancelled and pending steps. An optional original **Skywing** companion widget provides illustrated status feedback with light/dark themes, pointer avoidance and click-through toggle.
+- **Quick actions, scoped memory and one-shot guidance.** Save named reusable prompts with `{{slot}}` fill-in cards, pin favorites to the tray, and trigger them by click or when idle by voice alias. Preferences support both global and per-app entries; spoken memory requests create a preview card that requires explicit confirmation before saving. **One-shot guide** highlights one next step at a time or surfaces read-only suggestions from the current window or selection without clicking.
+- **Continuous voice readiness, instant local commands, effort selector and screen observer.** Continuous listening tracks device switches, mute state and reconnects cleanly. Common math, app launches and local shortcuts execute immediately on device. **Model effort** (`auto` / `off` / `low` / `medium` / `high`) configures reasoning depth on supported providers and schedules local dual-brain slots safely. Opt-in **Screen event observer** (`stateObserver`, off by default) summarizes long-task screen changes while always requiring a full fresh frame for approvals and high-risk actions.
+- **Native macOS background actions and isolated cross-platform workflows.** On macOS, verified Accessibility controls (`AXCheckBox`, `AXDisclosureTriangle`, `AXRadioButton`, explicit `AXButton` read-back and `Notes` toolbar search) can run in the background while verifying focus, pointer and keyboard isolation. On Windows and Linux, controlled local practice workflows (`agenda` and `quotes`) run in a temporary login-free isolated browser (or Linux private display) without touching the clipboard, personal profiles or foreground focus. The settings panel exposes macOS diagnostics. Additional background controls, file drops, menu selection and file dialogs are developer APIs. These operations require active desktop control and a separate confirmation.
+- **Calendar and Reminders drafts.** Extract event or reminder fields (including IANA time zones, DST transitions and Chinese/relative dates) from selected text or structured pages, preview and edit them locally, then either write to a chosen macOS calendar/reminder list via native EventKit (with duplicate detection and no automatic attendee invites) or save a standard `.ics` file on macOS, Windows and Linux.
+- **Optional local document tools (Excel/CSV, Word, PowerPoint, PDF).** Main desktop and offline canvas features work with **zero Python packages installed**. When you want structured local document edits, install the optional isolated Python runtime (`Python 3.10–3.13`) on demand from Settings or via CLI:
+  ```sh
+  npm run document-runtime:check
+  npm run document-runtime:install
+  # Offline archive import with SHA-256 verification:
+  node tools/document-runtime/install.mjs --archive /path/to/runtime.zip --sha256 <64-hex> --offline-only
+  ```
+  All inputs are copied read-only into a temporary workspace; macros (`.xlsm`/`.pptm`/VBA) are blocked on write; write operations verify the reopened output, show a change preview and only save as a new copy after your confirmation.
+- **Private local IPC MCP bridge, resumable updates and redacted diagnostics.** Local MCP auto-discovery defaults to a user-private Unix domain socket (macOS/Linux) or named pipe (Windows) with session expiry and zero TCP listeners; legacy localhost HTTP remains available only when `SKYDIVE_MCP_PORT` is set explicitly. Speech pack downloads and app updates support cancellation, HTTP `Range` resume, mirror switching and offline archive import. **Diagnostics** exports a local JSON report with keys, tokens, URLs, emails, base64 images and home paths redacted.
+
+### Data flow (source build)
+
+| Feature | Local only (default) | Sent when you explicitly choose a cloud model or service | Never sent automatically |
+| --- | --- | --- | --- |
+| Practice canvas, local commands, offline speech, quick math, control numbers | All state, rules and audio stay on device | None | Screen frames, audio, local files |
+| App privacy rules (`exclude` / `observe-only`) | Stored locally in app data; masks pixels and filters AX/OCR/selection | Only non-excluded shared regions reach your chosen model | Excluded window pixels, AX labels, OCR text, selections |
+| Local document tools (`sheet` / `word` / `slides` / `pdf`) | Runs in external user venv (`~/.cache/open-skydive/document-runtime`); source files stay read-only on disk | None by default; sharing summary text with a model requires separate user action | Raw source files, API keys (stripped from Python subprocess env) |
+| Calendar & Reminders | Parsing, DST math, duplicate checks and `.ics` export run locally | macOS EventKit writes only to the calendar/list you confirm (which may sync via your OS account) | Unapproved events or attendee invites |
+| Global / per-app preferences | Stored as plain text in local app data | Bound only to the active app and displayed recipient during single-model planning | Unconfirmed voice proposals; secrets (do not store secrets in preferences) |
+| Private MCP bridge | Local Unix socket / named pipe (`bridge.json` scoped to OS user) | Only when your connected MCP client sends tool results to its model | Unshared screen areas when `SKYDIVE_MCP_BRIDGE_ONLY=1` |
+| Redacted diagnostics | Generated locally; saved only where you choose | None (you decide whether to attach the saved JSON to an issue) | API keys, Bearer/JWT tokens, screenshots, home directory paths |
+
+### Platform capability matrix (source build)
+
+| Capability | macOS (Apple silicon) | Windows (x64) | Linux (X11) | Linux (Wayland) | Browser offline HTML |
+| --- | --- | --- | --- | --- | --- |
+| Offline practice canvas & poster/seats demos | Full | Full | Full | Full | Full |
+| Desktop control (click, drag, scroll, type) | Full (Screen Recording + Accessibility) | Full (non-elevated targets) | Full (`libX11` + `libXtst`) | Pointer/scroll via XDG Portal + verified stop shortcut; keyboard typing unavailable | — |
+| App privacy rules & sensitive window masking | Full (window list + region mask + AX/OCR filter) | Full (UIA/Win32 window bounds + mask) | Full (X11 window bounds + mask) | Pauses sharing when window bounds cannot be verified | — |
+| Native background actions | Verified macOS AX controls & Notes search (with isolation check) | Isolated temporary browser (`agenda`/`quotes`) or app-interface; UIA `InvokePattern` disabled | Isolated browser or `bwrap`+`Xvfb` private display (`tools/isolated-workflow/run.sh`) | Isolated browser (`agenda`/`quotes`) | — |
+| Calendar & Reminders | Native EventKit (requires Calendar/Reminders consent) + `.ics` export | `.ics` export | `.ics` export | `.ics` export | Draft preview (`.ics` via desktop app) |
+| Optional local document tools (Excel/Word/PPTX/PDF) | Full (external Python 3.10–3.13 venv; optional `soffice`/`pdftoppm`/`tesseract`) | Full (external Python 3.10–3.13 venv) | Full (external Python 3.10–3.13 venv) | Full (external Python 3.10–3.13 venv) | — |
+| Local private MCP bridge | Unix domain socket (default) | Named pipe (default) | Unix domain socket (default) | Unix domain socket (default) | — |
+| Floating capsule, progress drawer & Skywing companion | Full | Full | Full | Full (window placement follows compositor) | Practice canvas only (`window.sky` absent) |
+
+### Turning features off or uninstalling
+
+| Feature | How to turn off, pause or remove |
+| --- | --- |
+| Any active task, mic, capture, Live or background workflow | Press **Esc** once to stop the task; press **Esc twice within 1 second** to exit desktop control; or hide to tray. |
+| Auto-resume after passive yield (`autoResumeOnYield`) | Off by default. Turn off in Settings, or click **Cancel** during the countdown. |
+| App privacy rules | Remove individual rules, click **Undo**, or reset rules in **Settings → App privacy**. |
+| Floating capsule / Skywing companion | Switch back to the full panel from the capsule or tray; turn off **Companion widget** (or enable **Click-through** / **Static mode**) in Settings or the tray menu. |
+| Global push-to-talk / continuous voice | Turn off in **Settings → Speech and action options**, or stop listening from the bar/tray. |
+| Screen event observer (`stateObserver`) | Off by default. Turn off in Settings to revert to standard per-step frame capture. |
+| Model reasoning effort (`effort`) | Set to `off` or `auto` in **Settings → Model effort** (unsupported providers ignore it automatically). |
+| Optional Python document runtime | Run `node tools/document-runtime/install.mjs --disable` (or toggle off in Document Tools) to block execution while keeping files, or `--uninstall` to delete `~/.cache/open-skydive/document-runtime`. |
+| Calendar & Reminders native access (macOS) | Deny or revoke in **System Settings → Privacy & Security → Calendars / Reminders**; `.ics` export continues to work without OS calendar access. |
+| Local MCP auto-discovery | Turn off **Settings → Speech and action options → Allow local MCP auto-discovery**; closing or hiding to tray revokes the active session and removes the socket immediately. |
+| Wayland portal / AX tree / speech warmup | Launch with `SKYDIVE_WAYLAND_PORTAL=0`, `SKYDIVE_AX_TREE=0`, or `SKYDIVE_SPEECH_WARMUP=0`. |

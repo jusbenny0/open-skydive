@@ -1,6 +1,7 @@
 // Pure helpers for display binding, virtual-pointer overlay capture hygiene,
 // synthetic-event matching, and optical micro-jitter takeover filtering.
 import { untilAbort } from '../src/planning-turn.mjs'
+import { classifyYieldInput } from '../src/yield-policy.mjs'
 
 export function sameRect(a, b) {
   return Boolean(a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height)
@@ -109,30 +110,75 @@ export class JitterFilter {
   }
 }
 
+// Detect unexpected pointer deviation while actively dragging or borrowing the cursor.
+export function isDragDeviation({
+  expected,
+  actual,
+  tolerance = 3,
+  synthetic = null,
+  now = performance.now(),
+  windowMs = 100,
+  radius = 2,
+} = {}) {
+  if (!expected || !actual) return false
+  if (synthetic && isSyntheticMove(synthetic, actual, now, windowMs, radius)) return false
+  return pointDistance(expected, actual) > tolerance
+}
+
+// Classify a pointer/focus/key observation from Control into explicit-stop,
+// synthetic, jitter, drag-deviation, panel-input, target-app-input,
+// other-app-input, or unknown-app-input.
+export function classifyPointerTakeover(input = {}) {
+  const {
+    syntheticMoves,
+    pos,
+    expectedPos,
+    tolerance = 3,
+    now = performance.now(),
+    windowMs = 100,
+    radius = 2,
+    dragging = false,
+    duringInput = false,
+    changedFocus = false,
+    click = false,
+    keyboard = false,
+    keyboardOnly = false,
+    ...rest
+  } = input
+  const hasDirectInput = Boolean(changedFocus || click || keyboard || keyboardOnly)
+  const synthetic = Boolean(
+    input.synthetic ||
+      (!hasDirectInput && syntheticMoves && pos && isSyntheticMove(syntheticMoves, pos, now, windowMs, radius)),
+  )
+  const dragDeviation = Boolean(
+    input.dragDeviation ||
+      ((dragging || duringInput) &&
+        expectedPos &&
+        pos &&
+        isDragDeviation({ expected: expectedPos, actual: pos, tolerance, synthetic: syntheticMoves, now, windowMs, radius })),
+  )
+  return classifyYieldInput({
+    ...rest,
+    changedFocus,
+    click,
+    keyboard,
+    keyboardOnly,
+    duringInput,
+    synthetic,
+    dragDeviation,
+  })
+}
+
 // Decide whether a user input event from Control.observe() should pause/take over.
 // - Physical clicks outside the panel, keyboard typing, and active press/drag
-//   deviations ALWAYS take over immediately.
+//   deviations ALWAYS take over immediately on shared foreground paths.
+// - On a proven-isolated background channel, input in a proven-different app
+//   is ignored; unverified isolation or unknown app identity fails closed.
 // - During planning/waiting, physical mouse movement is allowed by default so
 //   nudging the mouse does not interrupt the assistant; when moveTakeover is
 //   enabled, micro-jitter is still filtered out.
-export function shouldTakeOver({
-  phase,
-  countdownMs = 0,
-  navigation = false,
-  guide = false,
-  moveTakeover = false,
-  onPanel = false,
-  changedFocus = false,
-  duringInput = false,
-  jitter = false,
-}) {
-  if (navigation || guide) return false
-  if (changedFocus) return true
-  if (duringInput) return true
-  if (onPanel) return false
-  if (phase === 'review') return countdownMs > 0 && !jitter
-  if (!moveTakeover) return false
-  return !jitter
+export function shouldTakeOver(input = {}) {
+  return classifyPointerTakeover(input).action !== 'ignore'
 }
 
 const OVERLAY_GUARD_EPOCH = Symbol('overlayGuardEpoch')

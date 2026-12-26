@@ -1,0 +1,22 @@
+{
+  "springForwardGap": {
+    "text": "2026-03-08 02:30 - 03:30 America/New_York Maintenance window",
+    "timeZone": "America/New_York",
+    "now": "2026-03-01T15:00:00Z"
+  },
+  "springForwardCross": {
+    "text": "2026-03-08 01:30 America/New_York Deploy cutover 90-minute window",
+    "timeZone": "America/New_York",
+    "now": "2026-03-01T15:00:00Z"
+  },
+  "fallBackAmbiguous": {
+    "text": "2026-11-01 01:30 America/New_York On-call handoff 60 minutes",
+    "timeZone": "America/New_York",
+    "now": "2026-10-20T15:00:00Z"
+  },
+  "fallBackCross": {
+    "text": "2026-11-01 00:30 America/New_York Nightly backup 120 minutes",
+    "timeZone": "America/New_York",
+    "now": "2026-10-20T15:00:00Z"
+  }
+}

@@ -9,7 +9,12 @@ const types = {
   mjs: 'text/javascript',
   js: 'text/javascript',
   html: 'text/html',
+  json: 'application/json',
+  svg: 'image/svg+xml',
 }
+
+export const DEMO_ALLOWLIST =
+  /^\/(?:ui\/(?:(?:index|overlay)\.html|(?:style|ink|studio|capsule|companion)\.css|(?:app|app-policy|calendar-preview|capsule|companion|composer-status|document-tools|launch|mac-start|model-effort|one-shot-guide|desktop-trial|window-preview|art|icons|language|lab|ink|live-audio|media|activity|preferences|progress-bubble|quick-actions|setup-journey|studio|ripple|moon-art|poster-file|ptt|overlay)\.mjs|companion-art\/(?:manifest\.json|preview\.html|(?:default-skin|preview)\.mjs|(?:idle|listening|thinking|acting|waiting|success|error|sleeping)\.svg))|src\/(?:actions|activity|background-browser|calendar-draft|canvas-state|fast|follow-up|instant-math|key-detect|live-paused|local|openai-models|paused-questions|planning-turn|preference-intent|quick-actions|safety-floor|screen-events|session|shortcuts|task-progress|viewport|voice-test|workflows|yield-policy)\.mjs)$/
 
 // Deliberate allowlist. Never serve the checkout, desktop bridge, env or dotfiles.
 export function start(port = 4173) {
@@ -18,12 +23,7 @@ export function start(port = 4173) {
     if (url === '/') return res.writeHead(302, { Location: '/ui/index.html' }).end()
     if (url === '/favicon.ico') return res.writeHead(204).end()
     const file = url
-    if (
-      !['HEAD', 'GET'].includes(req.method) ||
-      !/^\/(?:ui\/(?:(?:index|overlay)\.html|(?:style|ink|studio)\.css|(?:app|launch|mac-start|desktop-trial|window-preview|art|icons|language|lab|ink|live-audio|media|activity|studio|ripple|moon-art|poster-file|ptt|overlay)\.mjs)|src\/(?:actions|background-browser|canvas-state|key-detect|live-paused|local|openai-models|paused-questions|planning-turn|safety-floor|session|shortcuts|viewport|voice-test|activity|fast|workflows)\.mjs)$/.test(
-        file,
-      )
-    ) {
+    if (!['HEAD', 'GET'].includes(req.method) || !DEMO_ALLOWLIST.test(file)) {
       res.writeHead(404).end()
       return
     }
@@ -34,7 +34,7 @@ export function start(port = 4173) {
         'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'no-store',
         'Content-Security-Policy':
-          "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'",
+          "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'",
       })
       res.end(data)
     } catch {

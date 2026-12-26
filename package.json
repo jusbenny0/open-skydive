@@ -26,6 +26,8 @@
     "test:moon": "node tools/check-moon.mjs",
     "test:setup": "node tools/check-setup.mjs",
     "voice:install": "node tools/voice-install.mjs",
+    "document-runtime:check": "node tools/document-runtime/install.mjs --check",
+    "document-runtime:install": "node tools/document-runtime/install.mjs --install",
     "build:demo": "node tools/build-demo.mjs",
     "release:manifest": "node tools/release-manifest.mjs",
     "package:installer": "node tools/build-installers.mjs",

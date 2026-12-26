@@ -369,6 +369,44 @@ test('canAutoRunOrdinary permits routine desktop steps and excludes sends, submi
   }
 })
 
+test('only focused text editing can exempt an unambiguous deletion note', () => {
+  const ctx = { focus: 'app', hasAxContext: true, axFocusedControl: { role: 'searchbox', name: 'Search' } }
+  const edit = action({ name: 'key', key: 'backspace', note: '清空搜索框' })
+  for (const askPolicy of ['smart', 'turbo']) {
+    const cfg = { desktop: true, mode: 'vision', brain: 'single', askPolicy }
+    for (const note of ['Delete the duplicate line', 'erase the extra space', 'remove the typo', '删除文档里的错字', '清空搜索框']) {
+      assert.equal(isHighRiskText(note), true)
+      for (const key of ['primary+a', 'backspace']) {
+        assert.equal(evaluateApproval({ ...edit, key, note }, cfg, ctx).autoAllowed, true, note)
+      }
+    }
+    for (const label of ['Delete repository', 'Remove Alex', 'Erase volume', '删除此文件', '删除账户', '清空聊天记录']) {
+      assert.equal(isHighRiskText(label), true, label)
+      assert.equal(evaluateApproval({ ...edit, note: label }, cfg, ctx).safetyFloor, 'high-risk-action')
+      assert.equal(evaluateApproval(edit, cfg, { ...ctx, controlLabel: label }).safetyFloor, 'high-risk-action')
+    }
+    assert.equal(evaluateApproval(edit, cfg, { ...ctx, axFocusedControl: { role: 'textbox' } }).autoAllowed, true)
+    for (const extra of [
+      { focus: null }, { hasAxContext: false }, { live: true }, { workflow: true },
+      { axFocusedControl: { role: 'button' } }, { axFocusedControl: { role: 'combobox' } },
+      { controlLabel: edit.note }, { axFocusedControl: null, sameApprovedFocus: true },
+    ]) {
+      assert.equal(evaluateApproval(edit, cfg, { ...ctx, ...extra }).safetyFloor, 'high-risk-action')
+    }
+    for (const other of [
+      { ...edit, key: 'enter' },
+      { ...edit, note: '清空搜索框并删除账户' },
+      { ...edit, expectedEffect: 'Delete repository' },
+      { name: 'click', x: 10, y: 10, note: edit.note },
+    ]) {
+      assert.equal(evaluateApproval(other, cfg, ctx).safetyFloor, 'high-risk-action')
+    }
+    assert.equal(evaluateApproval({ ...edit, key: 'delete' }, cfg, ctx).safetyFloor, 'dangerous-key')
+    assert.equal(evaluateApproval(edit, cfg, { ...ctx, sensitiveFocused: true }).safetyFloor, 'sensitive-field')
+    assert.equal(evaluateApproval(edit, cfg, { ...ctx, focusName: 'Terminal' }).safetyFloor, 'terminal-input')
+  }
+})
+
 test('safety floor is unwaivable across always/smart/turbo and handles terminals, sensitive fields, word boundaries, multiline type, and dangerous shortcuts', () => {
   // Terminal apps (EN, ZH & Linux X11 reverse-DNS WM_CLASS) vs ordinary apps.
   for (const app of [
@@ -398,7 +436,7 @@ test('safety floor is unwaivable across always/smart/turbo and handles terminals
   }
 
   // High-risk keyword boundary matching (must catch risky verbs, must NOT misclassify Bookmarks/Display/Replay).
-  for (const risky of ['Send', 'Send message', 'Submit', 'Pay Now', 'Purchase', 'Delete', 'Clear all', 'Uninstall', 'Format', 'Publish', 'Authorize', 'Grant access', '发送', '提交', '支付', '购买', '删除', '清空', '卸载', '格式化', '发布', '授权']) {
+  for (const risky of ['Send', 'Send message', 'Submit', 'Pay Now', 'Purchase', 'Delete', 'Delete the file', 'Delete folder', 'Delete all files', 'Clear all', 'Uninstall', 'Format', 'Publish', 'Authorize', 'Grant access', '发送', '提交', '支付', '购买', '删除', '删除文件', '删除文件夹', '清空', '清空回收站', '卸载', '格式化', '发布', '授权']) {
     assert.equal(isHighRiskText(risky), true, risky)
   }
   for (const benign of ['Bookmarks', 'Book', 'Display Settings', 'Replay', 'Search', 'Save draft', 'Profile', '书签', '搜索', '草稿']) {

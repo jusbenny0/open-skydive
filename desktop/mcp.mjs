@@ -11,7 +11,16 @@ import { promisify } from 'node:util'
 import manifest from '../package.json' with { type: 'json' }
 import { action, describe } from '../src/actions.mjs'
 import { planLocal } from '../src/local.mjs'
-import { bridgeDiscoveryPath, defaultBridgeDir, overlayActions, readBridgeDiscovery } from './bridge.mjs'
+import {
+  bridgeDiscoveryPath,
+  defaultBridgeDir,
+  explicitSocketFromEnv,
+  isPrivateIpcEnv,
+  overlayActions,
+  PRIVATE_TRANSPORT,
+  readBridgeDiscovery,
+} from './bridge.mjs'
+import { createPrivateBridgeClient } from './private-bridge.mjs'
 import { isLoopbackUrl, isPrivateNetworkUrl } from './chat-vision.mjs'
 import { choiceAnswer } from './decision-answer.mjs'
 import { createOcrReader, resolveLabel, tesseractEnv } from './ocr.mjs'
@@ -19,6 +28,8 @@ import { FrameDeltaSession } from './frame-delta.mjs'
 import { recognizeRegionDelta, cropFrame } from './ocr-region-delta.mjs'
 import * as localDeltaCodec from './frame-delta-codec.mjs'
 import { askValen, DEFAULT_VALEN_MODEL, DEFAULT_VALEN_URL, locateWithValen } from './valen-decision.mjs'
+import { describePrivacyScope } from './privacy-windows.mjs'
+import { DOCUMENT_MCP_TOOLS, createDocumentMcpHandler } from './document-tools.mjs'
 
 const exec = promisify(execFile)
 const PROTOCOL = '2024-11-05'
@@ -167,8 +178,27 @@ const BRIDGE_TIMEOUT_MS = 10000
 const BRIDGE_STOP_TIMEOUT_MS = 5000
 const STATUS_BRIDGE_TIMEOUT_MS = 2500
 
+function hasExplicitHttpEnv(env = process.env) {
+  return Boolean(String(env?.SKYDIVE_MCP_PORT ?? '').trim())
+}
+
 function hasExplicitBridgeEnv(env = process.env) {
-  return Boolean(String(env?.SKYDIVE_MCP_PORT ?? '').trim() || String(env?.SKYDIVE_MCP_TOKEN ?? '').trim())
+  return Boolean(
+    hasExplicitHttpEnv(env) ||
+      explicitSocketFromEnv(env) ||
+      String(env?.SKYDIVE_MCP_TOKEN ?? '').trim(),
+  )
+}
+
+// Older desktops report the shared area but cannot attest to app exclusions.
+function legacyBridgeScope(platform, env) {
+  return {
+    ...describePrivacyScope({ mode: 'bridge-mcp', platform, env, bridgeOnline: true }),
+    guiPolicyEnforced: false,
+    reason: 'unverified_bridge_policy',
+    noticeEn: 'This desktop bridge did not report whether app exclusions are enforced.',
+    noticeZh: '此桌面桥接未报告应用排除规则是否生效。',
+  }
 }
 
 function bridgeUrlFromEnv(env = process.env) {
@@ -183,20 +213,53 @@ function bridgeUrlFromEnv(env = process.env) {
 
 export function createBridgeClient({
   env = process.env,
-  url = bridgeUrlFromEnv(env),
+  url,
+  socketPath,
+  sessionId,
   token = env?.SKYDIVE_MCP_TOKEN || '',
   fetcher = fetch,
+  ipcClientFactory = createPrivateBridgeClient,
+  platform = process.platform,
+  getuid = process.getuid,
+  sid,
+  dir,
   timeoutMs = BRIDGE_TIMEOUT_MS,
   stopTimeoutMs = BRIDGE_STOP_TIMEOUT_MS,
 } = {}) {
+  const privateMode = isPrivateIpcEnv(env)
+  const resolvedSocket = socketPath !== undefined ? String(socketPath || '').trim() : explicitSocketFromEnv(env)
+  const resolvedUrl = url !== undefined ? String(url || '').trim() : bridgeUrlFromEnv(env)
+  const resolvedSession = sessionId !== undefined ? String(sessionId || '').trim() : String(env?.SKYDIVE_MCP_SESSION ?? '').trim()
   const cleanToken = String(token || '').trim()
-  if (!url) {
+
+  if (privateMode && resolvedUrl) {
+    throw Error('Private IPC mode forbids HTTP bridge transport (remove SKYDIVE_MCP_PORT or disable SKYDIVE_MCP_PRIVATE).')
+  }
+  if (resolvedSocket && resolvedUrl) {
+    throw Error('Configure either private IPC socketPath or HTTP bridge URL, not both.')
+  }
+  if (resolvedSocket) {
+    if (!cleanToken) throw Error('Bridge token is required when private IPC socketPath is set')
+    if (!resolvedSession) throw Error('SKYDIVE_MCP_SESSION is required for explicit private IPC')
+    return ipcClientFactory({
+      socketPath: resolvedSocket,
+      token: cleanToken,
+      sessionId: resolvedSession,
+      dir,
+      platform,
+      getuid,
+      sid,
+      timeoutMs,
+      stopTimeoutMs,
+    })
+  }
+  if (!resolvedUrl) {
     if (cleanToken) {
       throw Error('SKYDIVE_MCP_PORT is required when SKYDIVE_MCP_TOKEN is set')
     }
     return null
   }
-  const base = new URL(url)
+  const base = new URL(resolvedUrl)
   if (!['http:', 'https:'].includes(base.protocol)) {
     throw Error('Bridge URL must use http or https')
   }
@@ -228,13 +291,16 @@ export function createBridgeClient({
     if (!res.ok) {
       const err = Error(data.error || `Desktop bridge returned HTTP ${res.status}`)
       err.status = res.status
+      if (data.code) err.code = data.code
       throw err
     }
     return data
   }
   return {
+    transport: 'http',
     status: (signal) => call('GET', '/v1/status', undefined, signal),
     observe: async (signal) => (await call('GET', '/v1/observe', undefined, signal)).image,
+    observeMeta: (signal) => call('GET', '/v1/observe', undefined, signal),
     annotate: (actions, signal) => call('POST', '/v1/annotate', { actions }, signal),
     act: (actions, goal, signal) => call('POST', '/v1/act', { actions, goal }, signal),
     submit: (command, signal) => call('POST', '/v1/act', { command }, signal),
@@ -469,23 +535,38 @@ export function createMcpServer({
   ocr = createOcrReader(),
   deltaCodec = localDeltaCodec,
   env = process.env,
+  platform = process.platform,
   bridge,
   bridgeDir,
+  privateOnly = isPrivateIpcEnv(env),
   fetcher = fetch,
+  ipcClientFactory = createPrivateBridgeClient,
   discovery = readBridgeDiscovery,
   valen = { ask: askValen, locate: locateWithValen },
+  documentTools = null,
+  privacy = null,
 } = {}) {
+  const documentMcpHandler =
+    documentTools && typeof documentTools.handleRequest === 'function' && typeof documentTools.runCommand === 'function'
+      ? createDocumentMcpHandler(documentTools)
+      : null
+  const serverTools = documentMcpHandler ? [...TOOLS, ...DOCUMENT_MCP_TOOLS] : TOOLS
+  const serverToolNames = documentMcpHandler ? new Set(serverTools.map((t) => t.name)) : TOOL_NAMES
   let fixedMode = 'discovery'
   let fixedBridge = null
   if (bridge !== undefined) {
     fixedMode = bridge === null ? 'standalone' : 'injected'
     fixedBridge = bridge
   } else if (hasExplicitBridgeEnv(env)) {
+    if (privateOnly && hasExplicitHttpEnv(env)) {
+      throw Error('Private IPC mode forbids HTTP bridge transport (remove SKYDIVE_MCP_PORT or disable SKYDIVE_MCP_PRIVATE).')
+    }
     fixedMode = 'env'
-    fixedBridge = createBridgeClient({ env, fetcher })
+    fixedBridge = createBridgeClient({ env, fetcher, ipcClientFactory })
   }
 
-  let bridgeBound = fixedMode === 'injected' || fixedMode === 'env'
+  let bridgeBound = fixedMode === 'injected' || fixedMode === 'env' || privateOnly
+  let boundTransport = privateOnly ? PRIVATE_TRANSPORT : fixedBridge?.transport === PRIVATE_TRANSPORT ? PRIVATE_TRANSPORT : null
   let cachedDiscovery = null
   let pending = new AbortController()
   const activeRequests = new Map()
@@ -494,11 +575,20 @@ export function createMcpServer({
   let frameTimer
   let observationEpoch = 0
   let activeObservations = 0
+  let lastPrivacyRevision = null
   function resetFrameHistory() {
     observationEpoch++
     frameHistory.reset()
     ocrHistory.clear()
     clearTimeout(frameTimer)
+  }
+  function syncPrivacyRevision(nextPrivacy) {
+    const rev = Number.isInteger(nextPrivacy?.revision) ? nextPrivacy.revision : null
+    if (rev === null) return
+    if (lastPrivacyRevision !== null && lastPrivacyRevision !== rev) {
+      resetFrameHistory()
+    }
+    lastPrivacyRevision = rev
   }
   async function observeDelta(dataUrl, args, signal, ocrLang, meta, epoch) {
     const known = args.base_frame_ids ?? []
@@ -565,16 +655,20 @@ export function createMcpServer({
     if (fixedMode === 'env') return { client: fixedBridge, source: 'env', state: 'ready', error: null }
     if (fixedMode === 'standalone') return { client: null, source: 'none', state: 'disabled', error: null }
 
+    const requirePrivateIpc = privateOnly || boundTransport === PRIVATE_TRANSPORT
+    const offlineMessage = requirePrivateIpc
+      ? 'Private desktop IPC bridge is offline or turned off. Refusing to fall back to HTTP or standalone full-screen capture.'
+      : 'Desktop bridge is offline or turned off. Re-enable local MCP auto-discovery in Open Skydive Settings (refusing to fall back to standalone full-screen capture).'
+
     const dir = bridgeDir !== undefined ? bridgeDir : defaultBridgeDir({ env })
     if (!dir) {
       cachedDiscovery = null
-      if (bridgeBound || env?.SKYDIVE_MCP_BRIDGE_ONLY === '1') {
+      if (bridgeBound || requirePrivateIpc || env?.SKYDIVE_MCP_BRIDGE_ONLY === '1') {
         return {
           client: null,
           source: 'discovery',
           state: 'offline',
-          error:
-            'Desktop bridge is offline or turned off. Re-enable local MCP auto-discovery in Open Skydive Settings (refusing to fall back to standalone full-screen capture).',
+          error: offlineMessage,
         }
       }
       return { client: null, source: 'none', state: 'missing', error: null }
@@ -582,15 +676,60 @@ export function createMcpServer({
 
     const found = discovery({ dir, env })
     if (found.ok) {
+      const foundTransport = found.transport === PRIVATE_TRANSPORT ? PRIVATE_TRANSPORT : 'http'
+      if (requirePrivateIpc && foundTransport !== PRIVATE_TRANSPORT) {
+        cachedDiscovery = null
+        return {
+          client: null,
+          source: 'discovery',
+          state: 'insecure',
+          error:
+            'Private IPC mode refuses to switch to HTTP bridge transport. Refusing to fall back to standalone full-screen capture.',
+        }
+      }
       bridgeBound = true
+      if (foundTransport === PRIVATE_TRANSPORT) {
+        boundTransport = PRIVATE_TRANSPORT
+        if (
+          !cachedDiscovery ||
+          cachedDiscovery.transport !== PRIVATE_TRANSPORT ||
+          cachedDiscovery.socketPath !== found.socketPath ||
+          cachedDiscovery.sessionId !== found.sessionId ||
+          cachedDiscovery.token !== found.token
+        ) {
+          cachedDiscovery = {
+            transport: PRIVATE_TRANSPORT,
+            socketPath: found.socketPath,
+            sessionId: found.sessionId,
+            token: found.token,
+            client: ipcClientFactory({
+              socketPath: found.socketPath,
+              token: found.token,
+              sessionId: found.sessionId,
+              dir,
+              sid: found.sid ?? undefined,
+            }),
+          }
+        }
+        return {
+          client: cachedDiscovery.client,
+          source: 'discovery',
+          transport: PRIVATE_TRANSPORT,
+          state: 'ready',
+          error: null,
+        }
+      }
+
       const host = found.host || '127.0.0.1'
       if (
         !cachedDiscovery ||
+        cachedDiscovery.transport !== 'http' ||
         cachedDiscovery.host !== host ||
         cachedDiscovery.port !== found.port ||
         cachedDiscovery.token !== found.token
       ) {
         cachedDiscovery = {
+          transport: 'http',
           host,
           port: found.port,
           token: found.token,
@@ -604,6 +743,7 @@ export function createMcpServer({
       return {
         client: cachedDiscovery.client,
         source: 'discovery',
+        transport: 'http',
         state: 'ready',
         error: null,
       }
@@ -611,13 +751,12 @@ export function createMcpServer({
 
     cachedDiscovery = null
     if (found.reason === 'missing') {
-      if (bridgeBound || env?.SKYDIVE_MCP_BRIDGE_ONLY === '1') {
+      if (bridgeBound || requirePrivateIpc || env?.SKYDIVE_MCP_BRIDGE_ONLY === '1') {
         return {
           client: null,
           source: 'discovery',
           state: 'offline',
-          error:
-            'Desktop bridge is offline or turned off. Re-enable local MCP auto-discovery in Open Skydive Settings (refusing to fall back to standalone full-screen capture).',
+          error: offlineMessage,
         }
       }
       return { client: null, source: 'none', state: 'missing', error: null }
@@ -627,7 +766,9 @@ export function createMcpServer({
       client: null,
       source: 'discovery',
       state: found.reason,
-      error: `${found.error || 'Desktop bridge discovery file cannot be trusted.'} Refusing to fall back to standalone full-screen capture.`,
+      error: requirePrivateIpc
+        ? `${found.error || 'Private desktop IPC discovery cannot be trusted.'} Refusing to fall back to HTTP or standalone full-screen capture.`
+        : `${found.error || 'Desktop bridge discovery file cannot be trusted.'} Refusing to fall back to standalone full-screen capture.`,
     }
   }
 
@@ -703,17 +844,33 @@ export function createMcpServer({
     // Only a read can be retried. A lost response does not tell us whether
     // the previous desktop already accepted an action, annotation or stop.
     let { client } = resolved
-    let dataUrl
+    const readFromClient = async (targetClient) => {
+      const raw =
+        typeof targetClient.observeMeta === 'function'
+          ? await targetClient.observeMeta(signal)
+          : await targetClient.observe(signal)
+      if (raw && typeof raw === 'object' && typeof raw.image === 'string') {
+        return { dataUrl: raw.image, bridgePrivacy: raw.privacy ?? null }
+      }
+      return { dataUrl: raw, bridgePrivacy: null }
+    }
+    let observed
     try {
-      dataUrl = await client.observe(signal)
+      observed = await readFromClient(client)
     } catch (err) {
       if (resolved.source !== 'discovery' || !isRetryableDiscoveryError(err, signal)) throw err
       const fresh = resolveBridge()
       if (!fresh.client || fresh.client === client) throw err
       client = fresh.client
-      dataUrl = await client.observe(signal)
+      observed = await readFromClient(client)
     }
-    return { dataUrl, source: 'bridge', captureScope: 'desktop-shared', client }
+    return {
+      dataUrl: observed.dataUrl,
+      source: 'bridge',
+      captureScope: 'desktop-shared',
+      client,
+      bridgePrivacy: observed.bridgePrivacy,
+    }
   }
 
   async function runTool(name, args = {}, signal) {
@@ -726,21 +883,45 @@ export function createMcpServer({
       signal = signal ? AbortSignal.any([pending.signal, signal]) : pending.signal
       signal.throwIfAborted()
     }
+    if (documentMcpHandler) {
+      const docResult = await documentMcpHandler(name, args, signal)
+      if (docResult) return docResult
+    }
     if (name === 'skydive_observe') {
       // Claim observation admission before any capture, decode or OCR await.
       // Every overlap invalidates the prior generation; neither request may
       // publish a reusable frame, even if the newer capture finishes first.
       const mayReuse = ++activeObservations === 1
       if (!mayReuse) resetFrameHistory()
+      const injectedPrivacyBefore = typeof privacy === 'function' ? privacy() : privacy
+      syncPrivacyRevision(injectedPrivacyBefore)
       const epoch = observationEpoch
       try {
         const ocrLang = args.include_ocr
           ? validateOcrLang(args.ocr_lang ?? (env?.SKYDIVE_OCR_LANG || 'eng'))
           : undefined
-        const { dataUrl, source, captureScope } = await getImage(args, signal)
+        const { dataUrl, source, captureScope, bridgePrivacy } = await getImage(args, signal)
         signal.throwIfAborted()
+        const activePrivacy = bridgePrivacy ?? (typeof privacy === 'function' ? privacy() : privacy) ?? null
+        syncPrivacyRevision(activePrivacy)
+        const privacyScope = source === 'input' ? null
+          : source === 'bridge' ? bridgePrivacy?.scope ?? legacyBridgeScope(platform, env)
+          : describePrivacyScope({ mode: 'standalone-cli', platform, env })
         const { mimeType, data } = splitDataUrl(dataUrl)
-        const meta = { source, captureScope, mimeType }
+        const meta = {
+          source,
+          captureScope,
+          mimeType,
+          ...(privacyScope
+            ? {
+                privacy: {
+                  revision: Number.isInteger(activePrivacy?.revision) ? activePrivacy.revision : null,
+                  paused: Boolean(activePrivacy?.paused),
+                  scope: privacyScope,
+                },
+              }
+            : {}),
+        }
         // Only explicit standalone observations are eligible. A concurrent
         // observation invalidates the cache and gets the legacy full result.
         if (args.frame_delta === true && args.include_ocr === true && source === 'native' && mayReuse && epoch === observationEpoch) {
@@ -1151,13 +1332,13 @@ export function createMcpServer({
         if (params !== undefined && !isPlainObject(params)) {
           return { jsonrpc: '2.0', id, error: { code: -32602, message: 'params must be an object' } }
         }
-        return { jsonrpc: '2.0', id, result: { tools: TOOLS } }
+        return { jsonrpc: '2.0', id, result: { tools: serverTools } }
       }
       if (method === 'tools/call') {
         if (!isPlainObject(params)) {
           return { jsonrpc: '2.0', id, error: { code: -32602, message: 'params must be an object' } }
         }
-        if (typeof params.name !== 'string' || !TOOL_NAMES.has(params.name)) {
+        if (typeof params.name !== 'string' || !serverToolNames.has(params.name)) {
           return { jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown tool: ${String(params.name)}` } }
         }
         if (params.arguments !== undefined && !isPlainObject(params.arguments)) {
@@ -1338,39 +1519,58 @@ export async function getMcpStatus({
   nodeVersion = process.versions.node,
   bridgeDir,
   fetcher = fetch,
+  ipcClientFactory = createPrivateBridgeClient,
   discovery = readBridgeDiscovery,
   exec: run = exec,
   timeoutMs = STATUS_BRIDGE_TIMEOUT_MS,
 } = {}) {
   const dir = bridgeDir !== undefined ? bridgeDir : defaultBridgeDir({ env, platform })
   const discoveryFile = dir ? bridgeDiscoveryPath({ dir, platform }) : null
+  const privateMode = isPrivateIpcEnv(env)
   const explicitEnv = hasExplicitBridgeEnv(env)
+  const explicitSocket = explicitSocketFromEnv(env)
 
   const bridge = {
     source: 'none',
+    transport: null,
     online: false,
     host: null,
     port: null,
+    endpoint: null,
     pid: null,
+    sessionId: null,
     startedAt: null,
+    expiresAt: null,
     discoveryFile,
     discoveryState: 'missing',
     error: null,
   }
   let desktop = null
+  let desktopPrivacy = null
   let client = null
 
   if (explicitEnv) {
     bridge.source = 'env'
     bridge.discoveryState = 'not-used'
     try {
-      const url = bridgeUrlFromEnv(env)
-      if (url) {
-        const parsedUrl = new URL(url)
-        bridge.host = parsedUrl.hostname
-        bridge.port = Number(parsedUrl.port)
+      if (privateMode && hasExplicitHttpEnv(env)) {
+        throw Error('Private IPC mode forbids HTTP bridge transport (remove SKYDIVE_MCP_PORT or disable SKYDIVE_MCP_PRIVATE).')
       }
-      client = createBridgeClient({ env, fetcher, timeoutMs })
+      if (explicitSocket) {
+        bridge.transport = PRIVATE_TRANSPORT
+        bridge.endpoint = explicitSocket
+        bridge.sessionId = String(env?.SKYDIVE_MCP_SESSION ?? '').trim() || null
+        client = createBridgeClient({ env, ipcClientFactory, platform, timeoutMs })
+      } else {
+        const url = bridgeUrlFromEnv(env)
+        if (url) {
+          const parsedUrl = new URL(url)
+          bridge.transport = 'http'
+          bridge.host = parsedUrl.hostname
+          bridge.port = Number(parsedUrl.port)
+        }
+        client = createBridgeClient({ env, fetcher, timeoutMs })
+      }
     } catch (err) {
       bridge.error = err?.message || 'Invalid bridge environment configuration'
     }
@@ -1378,22 +1578,51 @@ export async function getMcpStatus({
     const found = dir ? discovery({ dir, env, platform }) : { ok: false, reason: 'missing', file: null, error: null }
     bridge.discoveryState = found.ok ? 'ready' : found.reason
     if (found.ok) {
-      bridge.source = 'discovery'
-      bridge.host = found.host || '127.0.0.1'
-      bridge.port = found.port
-      bridge.pid = found.pid
-      bridge.startedAt = found.startedAt
-      client = createBridgeClient({
-        url: `http://${bridge.host === '::1' ? '[::1]' : bridge.host}:${found.port}`,
-        token: found.token,
-        fetcher,
-        timeoutMs,
-      })
+      const foundTransport = found.transport === PRIVATE_TRANSPORT ? PRIVATE_TRANSPORT : 'http'
+      if (privateMode && foundTransport !== PRIVATE_TRANSPORT) {
+        bridge.source = 'discovery'
+        bridge.transport = foundTransport
+        bridge.discoveryState = 'insecure'
+        bridge.error = 'Private IPC mode refuses to switch to HTTP bridge transport.'
+      } else if (foundTransport === PRIVATE_TRANSPORT) {
+        bridge.source = 'discovery'
+        bridge.transport = PRIVATE_TRANSPORT
+        bridge.endpoint = found.socketPath
+        bridge.pid = found.pid
+        bridge.sessionId = found.sessionId
+        bridge.startedAt = found.startedAt
+        bridge.expiresAt = found.expiresAt ?? null
+        client = ipcClientFactory({
+          socketPath: found.socketPath,
+          token: found.token,
+          sessionId: found.sessionId,
+          dir,
+          platform,
+          sid: found.sid ?? undefined,
+          timeoutMs,
+        })
+      } else {
+        bridge.source = 'discovery'
+        bridge.transport = 'http'
+        bridge.host = found.host || '127.0.0.1'
+        bridge.port = found.port
+        bridge.pid = found.pid
+        bridge.startedAt = found.startedAt
+        client = createBridgeClient({
+          url: `http://${bridge.host === '::1' ? '[::1]' : bridge.host}:${found.port}`,
+          token: found.token,
+          fetcher,
+          timeoutMs,
+        })
+      }
     } else if (found.reason !== 'missing') {
       bridge.source = 'discovery'
       bridge.pid = found.pid ?? null
       bridge.port = found.port ?? null
+      bridge.endpoint = found.socketPath ?? null
+      bridge.sessionId = found.sessionId ?? null
       bridge.startedAt = found.startedAt ?? null
+      bridge.expiresAt = found.expiresAt ?? null
       bridge.error = found.error || `Discovery file is ${found.reason}`
     }
   }
@@ -1403,6 +1632,7 @@ export async function getMcpStatus({
       const data = await client.status()
       bridge.online = true
       if (Number.isInteger(data?.pid) && data.pid > 0) bridge.pid = data.pid
+      if (typeof data?.sessionId === 'string' && data.sessionId.trim()) bridge.sessionId = data.sessionId.trim()
       const sharing = Boolean(data?.sharing ?? data?.desktop)
       // Older bridges report that sharing is on, but omit its scope and OCR setting.
       const scope = !sharing ? 'none' : ['screen', 'region'].includes(data.scope) ? data.scope : 'unknown'
@@ -1418,11 +1648,19 @@ export async function getMcpStatus({
         localOcr: typeof data?.localOcr === 'boolean' ? data.localOcr : null,
         phase: typeof data?.phase === 'string' ? data.phase : 'unknown',
       }
+      if (data?.privacy && typeof data.privacy === 'object') {
+        desktopPrivacy = data.privacy
+      }
     } catch (err) {
       bridge.online = false
       if (err?.status === 401) {
         bridge.discoveryState = bridge.source === 'discovery' ? 'unauthorized' : bridge.discoveryState
-        bridge.error = 'Desktop bridge rejected authentication (HTTP 401).'
+        bridge.error = err?.code === 'session_expired'
+          ? 'Desktop bridge rejected expired session (HTTP 401).'
+          : 'Desktop bridge rejected authentication (HTTP 401).'
+      } else if (err?.status === 403) {
+        bridge.discoveryState = bridge.source === 'discovery' ? 'insecure' : bridge.discoveryState
+        bridge.error = err?.message || 'Desktop bridge denied access (HTTP 403).'
       } else {
         bridge.discoveryState = bridge.source === 'discovery' ? 'unreachable' : bridge.discoveryState
         bridge.error = 'Desktop bridge is unreachable.'
@@ -1433,7 +1671,7 @@ export async function getMcpStatus({
   const tesseract = await probeTesseract({ exec: run, env, platform })
   const valenEndpoint = sanitizeEndpointInfo(env?.VALEN_API_URL)
   const valenModel = String(env?.VALEN_MODEL || DEFAULT_VALEN_MODEL).trim() || DEFAULT_VALEN_MODEL
-  const bridgeBlocked = !bridge.online && (bridge.source !== 'none' || env?.SKYDIVE_MCP_BRIDGE_ONLY === '1')
+  const bridgeBlocked = !bridge.online && (bridge.source !== 'none' || env?.SKYDIVE_MCP_BRIDGE_ONLY === '1' || privateMode)
 
   const permissions = {
     observe: bridge.online
@@ -1466,13 +1704,36 @@ export async function getMcpStatus({
     },
   }
 
+  const scopeNotice = bridge.online
+    ? desktop?.sharing
+      ? 'Connected to Open Skydive desktop session; capture and actions stay within the active desktop shared area and session permissions.'
+      : 'Connected to Open Skydive desktop bridge, but desktop sharing is currently off; standalone full-screen capture is blocked.'
+    : bridgeBlocked
+      ? 'Desktop bridge is required or private IPC mode is enabled, and no trusted bridge is online; standalone full-screen capture is blocked.'
+      : 'Standalone CLI mode (no desktop bridge): skydive_observe captures the full primary display directly and does not share the Open Skydive desktop region, overlays, or approval gates. Enable the desktop bridge (or set SKYDIVE_MCP_PRIVATE=1) to restrict access to the desktop shared area.'
+
+  const privacyScope = bridge.online
+    ? desktopPrivacy?.scope ?? legacyBridgeScope(platform, env)
+    : describePrivacyScope({ mode: bridgeBlocked ? 'bridge-mcp' : 'standalone-cli', platform, env, bridgeOnline: false })
+  const privacy = {
+    revision: Number.isInteger(desktopPrivacy?.revision) ? desktopPrivacy.revision : null,
+    paused: Boolean(desktopPrivacy?.paused),
+    pauseReason: typeof desktopPrivacy?.pauseReason === 'string' ? desktopPrivacy.pauseReason : null,
+    hasExclusionRules: Boolean(desktopPrivacy?.hasExclusionRules),
+    supported: Boolean(privacyScope.supported),
+    scope: privacyScope,
+  }
+
   return {
     version: manifest.version,
     platform,
     node: nodeVersion,
+    privateMode,
     bridge,
     desktop,
+    privacy,
     permissions,
+    scopeNotice,
     tesseract,
   }
 }
@@ -1497,6 +1758,8 @@ export function formatClientConfig(client, { scriptPath } = {}) {
     '# Bridge discovery: OFF by default in Open Skydive Desktop (v0.6.2 and later).',
     '# Enable Settings -> Speech and action options -> Allow local MCP auto-discovery,',
     '# or pass explicit SKYDIVE_MCP_PORT and SKYDIVE_MCP_TOKEN environment variables (env takes priority; required for published v0.6.0-v0.6.1 installers).',
+    '# Private local IPC (Unix domain socket on macOS/Linux, named pipe on Windows): set SKYDIVE_MCP_PRIVATE=1 to require private IPC and refuse HTTP or standalone full-screen fallback.',
+    '# Scope note: running desktop/mcp.mjs standalone (without a desktop bridge) captures the full primary display rather than the Open Skydive desktop shared region.',
     '# Packaging note: desktop/mcp.mjs runs from a source checkout (Node.js 22.12+);',
     '# packaged desktop installers built from this revision offer --skydive-mcp for bridge-only operation.',
   ].join('\n')
@@ -1585,6 +1848,11 @@ export async function runCli(
         '  --status                            Print JSON bridge, desktop, permission, and Tesseract status (read-only, no secrets)',
         `  --print-config <${SUPPORTED_CLIENTS.join('|')}>  Print MCP client configuration for this checkout`,
         '  -h, --help                          Show this help text',
+        '',
+        'Scope & Transport:',
+        '  Standalone CLI (no bridge) captures the full primary display instead of the desktop shared area.',
+        '  Set SKYDIVE_MCP_PRIVATE=1 to require same-user local IPC (Unix socket / Windows named pipe) with no HTTP or full-screen fallback.',
+        '  Legacy explicit HTTP clients remain supported via SKYDIVE_MCP_PORT and SKYDIVE_MCP_TOKEN.',
       ].join('\n') + '\n',
     )
     return { handled: true, exitCode: 0 }

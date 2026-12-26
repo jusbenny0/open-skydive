@@ -1,5 +1,11 @@
-import { realpathSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+/**
+ * [INPUT]: 接收 Electron 界面请求及 Control 焦点采样。
+ * [OUTPUT]: 连接桌面执行、审批和状态通知。
+ * [POS]: 将原生空前台标记交给 Session 复核。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
 import { maintainWindowsPanel, raiseWindowsPanel } from './windows.mjs'
 import { createWindowsInputVerifier } from './windows-input-verifier.mjs'
 import { delay, isAxClick, visibleOnly } from '../src/actions.mjs'
@@ -23,8 +29,63 @@ import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
-import { searchNotes } from './notes-search.mjs'
-import { appPreferences, bindPreferences } from './app-preferences.mjs'
+import { searchNotes, searchNotesBackground } from './notes-search.mjs'
+import {
+  appPreferences,
+  bindPreferences,
+  preferenceDiagnostics,
+  runPrefsCommand,
+  sanitizeReportForExport,
+} from './app-preferences.mjs'
+import { parsePreferenceIntent } from '../src/preference-intent.mjs'
+import { createYieldController } from '../src/yield-policy.mjs'
+import { createFollowUpRouter } from './follow-up-router.mjs'
+import {
+  createAppPolicyStore,
+  createPlatformIdentityResolver,
+  discoverLocalApps,
+  matchAppPolicy,
+} from './app-policy.mjs'
+import { createActionPolicyGuard } from './action-policy.mjs'
+import {
+  bindVisualStreamPrivacy,
+  capturePrivacySnapshot,
+  createBridgeObserveGuard,
+  createLivePrivacyBridge,
+  createPrivacyAxCollector,
+  createPrivacyGate,
+  createPrivacyOcrReader,
+  focusTokenWithPolicyRevision,
+  guardOutboundPayload,
+  wrapSelectionPanels,
+} from './privacy-frame.mjs'
+import { describePrivacyScope, enumerateVisibleWindows, getPrivacyPlatformCapabilities } from './privacy-windows.mjs'
+import { createMacBackgroundRunner } from './mac-background.mjs'
+import { createIsolatedWorkflowRunner } from './isolated-workflow.mjs'
+import { createQuickActionRunner, createQuickActionStore } from './quick-actions.mjs'
+import { createCapsuleLayoutManager, createCapsuleShellController } from './capsule-layout.mjs'
+import { DEFAULT_COMPANION_CONFIG, companionTrayItems, computeCompanionPlacement } from '../ui/companion.mjs'
+import { createOneShotGuide, createSelectionSuggester } from './one-shot-guide.mjs'
+import { createStableFinalGate, createVoiceReadiness } from './voice-readiness.mjs'
+import { createKnownAppIndex, executeKnownAppAction } from './known-apps.mjs'
+import { createModelConnectionPool, createWakeWarmup, resolveSelectedModelEndpoint } from './instant-warmup.mjs'
+import { buildGroundingCandidates, createGroundingReviewSession, evaluateClickAlignment } from './grounding-candidates.mjs'
+import { createDocumentToolsService } from './document-tools.mjs'
+import { getFileDropCapabilities, performFileDrop } from './file-drop.mjs'
+import { getNativeMenuCapabilities, navigatePopupMenu, selectMenuItem } from './native-menu.mjs'
+import {
+  commitAndVerifyEdit,
+  getNativeFileOpsCapabilities,
+  openFileViaDialog,
+  saveFileViaDialog,
+  verifyAfterWindowClose,
+} from './native-file-ops.mjs'
+import { createCalendarSession, createIcsSaveHandler } from './calendar-tools.mjs'
+import { resolveVoiceSources } from '../tools/voice-download.mjs'
+import { startPrivateBridge } from './private-bridge.mjs'
+import { createLocalModelObserver, createStateObserver } from './state-observer.mjs'
+import { createLocalDecisionScheduler, createScheduledDecider, isSameLocalService } from './local-decision-scheduler.mjs'
+import { resolveModelEffort } from './model-effort.mjs'
 import { clientCommand, registration } from './mcp-clients.mjs'
 import { createQwenSetup, createSetup } from './setup.mjs'
 import { probeConnection, probeQwenConnection } from './probe.mjs'
@@ -53,19 +114,19 @@ import { createGrid } from './grid.mjs'
 import { narrowTarget, chooseTarget, controlStrip } from './narrow-target.mjs'
 import { createControlNumberController, holdPointedControl } from './control-numbers.mjs'
 import { VisualStream } from './visual-stream.mjs'
-import { watchPlanning } from './planning-watch.mjs'
+import { hasVisibleProgress, watchPlanning } from './planning-watch.mjs'
 import { VoiceFlow, awaitingReplacement, literalClicks } from './voice-flow.mjs'
 import { cancelled, unfinished, voiceLabel } from './voice-intent.mjs'
 import { Control, applyControlCapabilitiesToSettings } from './control.mjs'
 import { runTrialScroll } from './trial-scroll.mjs'
 import { isWaylandPortalDisabled, isWaylandSession, openWaylandPortal, resolveStreamDisplay } from './wayland.mjs'
 import {
+  classifyPointerTakeover,
   createOverlayCaptureGuard,
   findDisplayById,
   listDisplays,
   resolveDisplay,
   sameDisplayMetrics,
-  shouldTakeOver,
 } from './virtual-pointer.mjs'
 import { defaultVisionSlot, loadConfig, modelMenu, selectModel } from './config.mjs'
 import { createOcrReader, resolveLabel, watchRegion } from './ocr.mjs'
@@ -74,11 +135,11 @@ import { screenRows, textPlan } from './text-model.mjs'
 import { inspectWalkthroughScreen, nativePlanner as createNativePlanner, supportsAxTree, verifyScreenGoal, visualReviewer } from './native-route.mjs'
 import { parseTutorial, tutorialHelp, tutorialReader } from './tutorials.mjs'
 import { GuidedWalkthrough, isWalkthroughPauseCommand, isWalkthroughRequest, parseWalkthroughRevision, sanitizeWalkthroughProposal } from './walkthrough.mjs'
-import { landmarks, tagLiveFrame } from './landmarks.mjs'
+import { canvasLandmarks, landmarks, tagLiveFrame } from './landmarks.mjs'
 import { indexDeepSeek } from './deepseek-vision.mjs'
 import { ControlIndex } from './control-index.mjs'
 import { planWithGoalCheck, requiresSave } from './goal-check.mjs'
-import { MAC_SETTINGS_URLS, runDoctor } from './doctor.mjs'
+import { MAC_SETTINGS_URLS, collectRedactedDiagnostics, formatDiagnosticsSummary, runDoctor } from './doctor.mjs'
 import {
   DEFAULT_SPEECH_PACK,
   MULTILINGUAL_SPEECH_PACK,
@@ -93,7 +154,7 @@ import {
   resolveVoicePack,
 } from './speech.mjs'
 import { LocalTts } from './tts.mjs'
-import { createBridgeController } from './bridge.mjs'
+import { createBridgeController, explicitSocketFromEnv, isPrivateIpcEnv } from './bridge.mjs'
 import { createUpdater, resolveMacBundlePath } from './updater.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
 import { applyPanelBounds, applyStudioBounds, assertScreenUnlocked, createGuideEscape, registerShortcuts, sameWindowUrl, shouldMinimizeOnClose } from './window-policy.mjs'
@@ -116,7 +177,7 @@ import { createGlobalPttController, createShortcutManager, detectGlobalPttCapabi
 
 const { app, BrowserWindow, Menu, dialog, globalShortcut, ipcMain, screen, shell, systemPreferences } = electron
 const screenshotSize = (frame) => electron.nativeImage.createFromDataURL(frame).getSize()
-const nativePlanner = (slot, provider) => createNativePlanner(slot, provider, screenshotSize)
+const nativePlanner = (slot, provider) => createNativePlanner(slot, provider, screenshotSize, modelPool.send)
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const base = loadConfig(join(root, '.env'))
 const development = await developmentDecisions(base, app.isPackaged)
@@ -126,6 +187,26 @@ let config = base,
   fastProvider,
   fastDecider,
   fastGoalVerifier,
+  localDualScheduler = null,
+  requestedEffort = 'auto',
+  followUpRouter = null,
+  appPolicyStore = null,
+  identityResolver = null,
+  actionPolicyGuard = null,
+  quickActionStore = null,
+  quickActionRunner = null,
+  capsuleLayout = null,
+  capsuleShell = null,
+  oneShotGuide = null,
+  documentTools = null,
+  calendarSession = null,
+  stateObserver = null,
+  companionConfig = { ...DEFAULT_COMPANION_CONFIG },
+  companionConfigPath = null,
+  screenLocked = false,
+  lastPrivacyMaskRects = [],
+  lastObservedFrameId = null,
+  installingChild = null,
   setup,
   qwenSetup,
   codexBootstrap,
@@ -135,16 +216,84 @@ let config = base,
   installing,
   voiceProgress = ''
 
+let sessionReady = false
+const knownAppIndex = createKnownAppIndex()
+const modelPool = createModelConnectionPool()
+const groundingReview = createGroundingReviewSession({
+  inspectVisualTarget: inspectTarget,
+})
+
+function syncLocalDualScheduler(nextConfig, nextDeciders) {
+  localDualScheduler?.abortAll('configuration-changed')
+  localDualScheduler = null
+  const plannerUrl = nextConfig.chatUrl?.href
+  const decisionUrl = nextConfig.decisionUrl?.href
+  const sharedEngineId = process.env.SKYDIVE_LOCAL_ENGINE_ID?.trim() || ''
+  if (!plannerUrl || !decisionUrl || !isSameLocalService(plannerUrl, decisionUrl, { sharedEngineId })) {
+    return nextDeciders
+  }
+  const slotContexts = (process.env.SKYDIVE_LOCAL_SLOT_CONTEXTS || '')
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isInteger(n) && n >= 1024)
+  localDualScheduler = createLocalDecisionScheduler({
+    plannerUrl,
+    decisionUrl,
+    sharedEngineId,
+    provider: nextConfig.provider || 'local',
+    model: nextConfig.chatModel,
+    slotContexts: slotContexts.length >= 2 ? slotContexts : null,
+    supportsMultiSlot: slotContexts.length >= 2,
+    onUnsupported: 'serialize',
+    supportsThinkingParam: process.env.SKYDIVE_LOCAL_THINKING_PARAM === 'enable_thinking',
+    thinkingWireFormat: process.env.SKYDIVE_LOCAL_THINKING_PARAM === 'enable_thinking' ? 'enable-thinking-bool' : null,
+    supportsSlotHeader: process.env.SKYDIVE_LOCAL_SLOT_HEADER === '1',
+  })
+  const scheduledFast = nextDeciders.fastProvider
+    ? createScheduledDecider({
+        scheduler: localDualScheduler,
+        provider: nextDeciders.fastProvider,
+        timing,
+      })
+    : nextDeciders.fastDecider
+  return { ...nextDeciders, fastDecider: scheduledFast }
+}
+
+function currentEffortResolution(task = null) {
+  const slot = (sessionReady ? session?.config?.modelSlot : null) || defaultVisionSlot(config) || 'primary'
+  let providerInfo = null
+  try {
+    providerInfo = selectModel(config, slot)
+  } catch {
+    providerInfo = null
+  }
+  const providerName =
+    slot === 'primary' || slot === 'alternate'
+      ? 'openai'
+      : slot
+  return resolveModelEffort({
+    provider: providerName,
+    slot,
+    model: providerInfo?.model || config.model || config.chatModel || '',
+    endpoint: providerInfo?.responses || providerInfo?.chatUrl || config.responses || config.chatUrl || '',
+    requested: task?.config?.effort || requestedEffort || 'auto',
+    role: task?.reviewing ? 'review' : task?.verifyingGoal ? 'verify' : 'planner',
+    task,
+  })
+}
+
 function syncDeciders(next) {
   // Do not silently switch to environment credentials while a saved pair is locked.
   const status = qwenSetup?.status()
   const qwenLive = status?.source === 'locked' || status?.unreadable ? null : qwenSetup?.config ?? base.qwenLive
   config = { ...next, qwenLive }
-  deciders = buildDeciders(next, { base, development, timing })
+  modelPool.reset()
+  deciders = syncLocalDualScheduler(config, buildDeciders(next, { base, development, timing }))
   goalVerifier = deciders.goalVerifier
   fastProvider = deciders.fastProvider
   fastDecider = deciders.fastDecider
   fastGoalVerifier = deciders.fastGoalVerifier
+  if (typeof syncFollowUpRouter === 'function') syncFollowUpRouter()
 }
 syncDeciders(base)
 const index = join(root, 'ui/index.html')
@@ -197,8 +346,43 @@ const tts = new LocalTts({
     if (process.env.SKYDIVE_TIMINGS === '1') console.info('timing', 'ttsStop', Math.round(ms))
   },
 })
-const ocr = createOcrReader()
+const privacyGate = createPrivacyGate({
+  policy: { revision: 0, rules: [] },
+  matchPolicy: matchAppPolicy,
+  platform: process.platform,
+  onLog: (entry) => {
+    if (process.env.SKYDIVE_PRIVACY_LOG === '1') console.info('[skydive:privacy]', JSON.stringify(entry))
+  },
+})
+const ocr = createPrivacyOcrReader({ reader: createOcrReader(), gate: privacyGate })
+const guardedSelectionPanels = wrapSelectionPanels(electron.nativeImage, privacyGate, selectionPanels)
 const backgroundBrowser = createBackgroundBrowser(electron)
+const isolatedWorkflow = createIsolatedWorkflowRunner(electron, { platform: process.platform })
+const recentDiagnosticEvents = []
+function noteDiagnosticEvent(kind, detail) {
+  recentDiagnosticEvents.push({ at: new Date().toISOString(), kind, detail: String(detail || '').slice(0, 120) })
+  if (recentDiagnosticEvents.length > 40) recentDiagnosticEvents.shift()
+}
+function privacyStatusSnapshot() {
+  const st = privacyGate.status()
+  const rules = appPolicyStore?.snapshot?.()?.rules ?? []
+  const sessionType = axSessionType()
+  return {
+    paused: Boolean(st.paused),
+    reason: st.pauseReason,
+    revision: privacyGate.getRevision(),
+    platform: process.platform,
+    capabilities: getPrivacyPlatformCapabilities({ platform: process.platform, env: process.env, sessionType }),
+    scope: describePrivacyScope({
+      mode: 'desktop-gui',
+      platform: process.platform,
+      env: process.env,
+      sessionType,
+      bridgeOnline: Boolean(bridge?.status?.()?.enabled),
+      hasRules: rules.length > 0,
+    }),
+  }
+}
 let mic = false,
   liveMic = false,
   liveRun = 0,
@@ -299,10 +483,21 @@ function request(op, value, signal) {
   })
 }
 
+async function captureMaskedWithMeta(signal, compact = false) {
+  control.assertDisplay()
+  const result = await capturePrivacySnapshot(electron, control, win, session.config.region, signal, compact, {
+    gate: privacyGate,
+    overlay: overlayCaptureGuard,
+    sessionType: axSessionType(),
+  })
+  lastPrivacyMaskRects = Array.isArray(result?.maskRects) ? result.maskRects : []
+  return result
+}
+
 async function image(signal, compact = false, { hideInk = false } = {}) {
   if (control) {
-    control.assertDisplay()
-    return snapshot(electron, control, win, session.config.region, signal, compact, { overlay: overlayCaptureGuard })
+    const cap = await captureMaskedWithMeta(signal, compact)
+    return cap.frame
   }
   let native
   try {
@@ -360,10 +555,35 @@ function closeAxCollector() {
   }
 }
 
+function desktopWindowIdentity(token, expectedPid) {
+  if (token == null || !control) return null
+  if (process.platform === 'darwin') {
+    const pid = Number(token)
+    if (!Number.isInteger(pid) || (expectedPid && pid !== Number(expectedPid))) return null
+    return { platform: process.platform, pid, windowId: pid, displayName: control.driver.focusName?.(pid) || '' }
+  }
+  const [id, pid] = String(token).split(':')
+  const result = enumerateVisibleWindows({ sessionType: axSessionType() })
+  if (!result.ok) return null
+  return result.windows.find(w => String(w.windowId) === id && (!pid || w.pid === Number(pid)) &&
+    (!expectedPid || w.pid === Number(expectedPid))) ?? null
+}
+
+function resolveIdentityForPid(pid, windowId) {
+  const identity = desktopWindowIdentity(process.platform === 'darwin' ? pid ?? windowId : windowId, pid)
+  return identity && identityResolver?.enrich(identity)
+}
+
 function getAxCollector() {
   if (!control || !canUseAxCollector(session.config)) return null
   control.assertUnlocked()
-  if (!axCollector) axCollector = createAxCollector()
+  if (!axCollector) {
+    axCollector = createPrivacyAxCollector({
+      collector: createAxCollector(),
+      gate: privacyGate,
+      resolveFocusIdentity: (req) => resolveIdentityForPid(req?.pid, req?.hwnd ?? req?.xid ?? focusToken()),
+    })
+  }
   return axCollector
 }
 
@@ -433,10 +653,7 @@ async function observeFrame(task, signal, compact) {
           return frame
         },
         captureWithMeta: async (sig, cmp) => {
-          control.assertDisplay()
-          const meta = await snapshotWithMeta(electron, control, win, session.config.region, sig, cmp, {
-            overlay: overlayCaptureGuard,
-          })
+          const meta = await captureMaskedWithMeta(sig, cmp)
           after = performance.now()
           return meta
         },
@@ -477,7 +694,10 @@ async function observeFrame(task, signal, compact) {
       return true
     },
   })
-  if (control && frame) observedFrames.set(task.activity, frame)
+  if (control && frame) {
+    observedFrames.set(task.activity, frame)
+    lastObservedFrameId = digest(frame)
+  }
   return frame
 }
 
@@ -501,13 +721,14 @@ const targets = new ControlIndex({
 const stream = new VisualStream({
   capture: image,
   digest,
-  focus: focusToken,
+  focus: () => focusTokenWithPolicyRevision(focusToken(), privacyGate.getRevision()),
   wants() {
     if (!control || !session.config.continuous || session.state.phase === 'review') return false
     control.assertUnlocked()
     return !!((session.controller && session.task?.flow) || (mic && turns.current && !turns.current.committed))
   },
 })
+bindVisualStreamPrivacy({ stream, gate: privacyGate })
 function recentImage(signal, compact = false, after = -Infinity) {
   return stream.active
     ? stream.read(signal, { after, maxAge: after === -Infinity ? 110 : 360, slowMaxAge: 3000 })
@@ -551,7 +772,7 @@ function prepareSpeech(turn) {
     route,
     settings,
     timing,
-    focus: () => (control ? focusToken() : 'canvas'),
+    focus: () => (control ? focusTokenWithPolicyRevision(focusToken(), privacyGate.getRevision()) : 'canvas'),
     stage: (stage) => send('voiceStage', stage),
     preview: (a) => (control ? mark(a) : send('voicePreview', a)),
     async read(signal, intent) {
@@ -621,9 +842,32 @@ function bindReview(task, frame, earlySignal, plannerFrame = frame) {
   const scene = decisionScenes.get(task.activity)
   const controls = task.controls ?? scene?.controls ?? (!control ? geometry : undefined)
   const labels = scene?.frame === frame ? scene.labels : null
-  task.setReviewer(task.config.fastDecision
+  const baseReviewer = task.config.fastDecision
     ? decisionReviewer(fastDecider, view, frame, controls, fallback, labels, earlySignal, timing)
-    : fallback)
+    : fallback
+  task.setReviewer(async (click, signal) => {
+    try {
+      return await baseReviewer(click, signal)
+    } catch (err) {
+      const mode = task.config.experimentalAlignmentMode
+      if (control && mode && mode !== 'baseline_veto' && task.groundingSnapshot) {
+        const frameContext = task.groundingSnapshot.frameContext
+        const aligned = evaluateClickAlignment({
+          plannedClick: { ...click, frameId: frameContext?.frameId, windowId: frameContext?.windowId },
+          decision: err?.decision ?? { frameId: frameContext?.frameId, windowId: frameContext?.windowId, point: err?.point, bbox: err?.bbox, confidence: err?.confidence },
+          snapshot: task.groundingSnapshot,
+          frameContext,
+          mode,
+        })
+        if (aligned?.decision === 'propose_alignment') {
+          const prev = groundingReview.preview(aligned, frameContext)
+          if (prev?.ok && prev.overlay) mark(prev.overlay)
+          throw Error('检测到高置信度偏移，已标注候选落点并撤销旧审批，请人工重新确认')
+        }
+      }
+      throw err
+    }
+  })
 }
 
 function tagStep(step, unit, frame) {
@@ -899,10 +1143,197 @@ const grid = createGrid({
 
 let preferences
 function activeApplication() {
-  if (!control || selecting || sharedLive || trayController.captureBlocked()) return
+  if (!control || selecting || sharedLive || trayController?.captureBlocked()) return
   const id = focusToken()
   const app = id == null ? '' : control.driver.focusName?.(id)?.trim()
   if (app) return { id, app }
+}
+function currentPreferenceRecipient() {
+  if (session.config.mode === 'local' || session.config.brain === 'dual' || session.config.modelSlot === 'valen') {
+    return null
+  }
+  const slot = session.config.modelSlot || 'primary'
+  const menu = modelMenu(config)
+  const info =
+    slot === 'primary'
+      ? { model: menu.model, endpoint: menu.endpoint, local: false }
+      : slot === 'alternate'
+        ? { model: menu.alternate?.model, endpoint: menu.endpoint, local: false }
+        : menu[slot]
+  if (!info?.model) return null
+  return {
+    slot,
+    provider: slot,
+    model: info.model,
+    endpoint: info.endpoint || '',
+    local: Boolean(info.local),
+    consented: Boolean(control && session.config.desktop && session.config.mode !== 'local'),
+  }
+}
+
+async function confirmNativeOperation(data) {
+  const owner = control
+  const revision = privacyGate.getRevision()
+  const assertAuthorized = () => {
+    if (!owner || owner !== control || owner.closed || !session.config.desktop ||
+        session.config.guide || session.config.dryRun || trayController?.captureBlocked() ||
+        privacyGate.getPolicy().corrupted || privacyGate.getRevision() !== revision) {
+      throw Error('需要有效的真实桌面控制授权')
+    }
+    owner.assertUnlocked()
+    owner.assertDisplay()
+  }
+  assertAuthorized()
+  const detail = JSON.stringify(data, null, 2)
+  if (!detail || detail.length > 4096) throw Error('无法完整预览原生操作')
+  const { response } = await dialog.showMessageBox(win, {
+    signal: owner.abortController.signal,
+    buttons: ['取消', '允许一次'],
+    defaultId: 0,
+    cancelId: 0,
+    message: '允许这次原生桌面操作？请核对操作、应用和文件。',
+    detail,
+  })
+  if (response !== 1) throw Error('已取消原生操作')
+  assertAuthorized()
+  return owner
+}
+
+const macBg = createMacBackgroundRunner({
+  scope: () => {
+    if (!control || control.closed) return null
+    const { panel, external } = control.focusState()
+    return {
+      area: control.area,
+      front: panel ? control.target : external,
+      panelFocused: panel,
+      userInputSeq: control.userInputSeq,
+    }
+  },
+  policy: {
+    get rules() {
+      return appPolicyStore?.snapshot?.() ?? { revision: 0, rules: [] }
+    },
+    getRevision: () => appPolicyStore?.snapshot?.()?.revision ?? 0,
+    matchAppPolicy,
+  },
+})
+
+function ensureDocumentTools() {
+  if (documentTools) return documentTools
+  documentTools = createDocumentToolsService({
+    pickFiles: async () => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+        title: '选择本地文档或图片',
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          { name: 'Documents & Images', extensions: ['xlsx', 'csv', 'docx', 'pptx', 'pdf', 'png', 'jpg', 'jpeg', 'webp'] },
+        ],
+      })
+      return canceled ? [] : filePaths
+    },
+    pickArchive: async () => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+        title: '选择离线文档运行包',
+        properties: ['openFile'],
+        filters: [{ name: 'Archives', extensions: ['zip', 'gz', 'bz2', 'tgz', 'tbz2'] }],
+      })
+      return canceled ? null : filePaths[0]
+    },
+    pickSavePath: async ({ defaultPath, multi }) => {
+      if (multi) {
+        const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+          title: '选择拆分结果保存目录',
+          properties: ['openDirectory', 'createDirectory'],
+        })
+        return canceled ? null : filePaths[0]
+      }
+      const { canceled, filePath } = await dialog.showSaveDialog(win, {
+        title: '另存为新副本（不覆盖原件）',
+        defaultPath,
+      })
+      return canceled ? null : filePath
+    },
+    openPath: (targetPath) => shell.openPath(targetPath),
+    showItemInFolder: (targetPath) => shell.showItemInFolder(targetPath),
+    allowed: () => !trayController?.captureBlocked(),
+  })
+  return documentTools
+}
+
+function endCalendarSession(reason = 'cancelled') {
+  calendarSession?.cancel?.(reason)
+  calendarSession = null
+}
+
+function nativeOperationCapabilities() {
+  const trusted =
+    process.platform === 'darwin' ? Boolean(systemPreferences.isTrustedAccessibilityClient?.(false)) : false
+  const ctx = { platform: process.platform, sessionType: axSessionType(), trusted }
+  return {
+    fileDrop: getFileDropCapabilities(ctx),
+    nativeMenu: getNativeMenuCapabilities(ctx),
+    nativeFileOps: getNativeFileOpsCapabilities(ctx),
+  }
+}
+
+function loadCompanionConfig(directory) {
+  companionConfigPath = join(directory, 'companion-config.json')
+  try {
+    if (existsSync(companionConfigPath)) {
+      const parsed = JSON.parse(readFileSync(companionConfigPath, 'utf8'))
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        companionConfig = { ...DEFAULT_COMPANION_CONFIG, ...parsed }
+      }
+    }
+  } catch {
+    companionConfig = { ...DEFAULT_COMPANION_CONFIG }
+  }
+}
+
+function saveCompanionConfig(patch) {
+  companionConfig = { ...companionConfig, ...(patch && typeof patch === 'object' ? patch : {}) }
+  if (companionConfigPath) {
+    try {
+      mkdirSync(dirname(companionConfigPath), { recursive: true })
+      const tmp = `${companionConfigPath}.${randomUUID()}.tmp`
+      writeFileSync(tmp, JSON.stringify(companionConfig, null, 2) + '\n', { mode: 0o600 })
+      renameSync(tmp, companionConfigPath)
+    } catch {}
+  }
+  const placement = computeCurrentCompanionPlacement()
+  trayController?.refreshMenu()
+  send('companionState', { config: companionConfig, placement })
+  return { config: companionConfig, placement }
+}
+
+function computeCurrentCompanionPlacement() {
+  if (typeof screen?.getAllDisplays !== 'function') return null
+  const primaryId = screen.getPrimaryDisplay().id
+  const displays = screen.getAllDisplays().map((d) => ({
+    id: String(d.id),
+    bounds: d.bounds,
+    workArea: d.workArea,
+    primary: d.id === primaryId,
+    fullscreen: false,
+  }))
+  const activeDisplay = control?.display ?? screen.getPrimaryDisplay()
+  const panelBounds = win && !win.isDestroyed() ? win.getBounds() : null
+  return computeCompanionPlacement({
+    enabled: Boolean(companionConfig.enabled),
+    displays,
+    activeDisplayId: String(activeDisplay.id),
+    anchor: companionConfig.anchor,
+    size: companionConfig.size,
+    pointer: screen.getCursorScreenPoint?.() ?? null,
+    avoidPointer: companionConfig.avoidPointer !== false,
+    avoidRects: panelBounds ? [{ ...panelBounds, kind: 'panel' }] : [],
+    approvalActive: session?.state?.phase === 'review',
+    approvalRect: session?.state?.phase === 'review' ? panelBounds : null,
+    fullscreenActive: false,
+    fullscreenBehavior: companionConfig.fullscreenBehavior,
+    clickThrough: Boolean(companionConfig.clickThrough),
+  })
 }
 let notesSearch
 async function backgroundNotes(query) {
@@ -954,21 +1385,26 @@ async function managePreferences(text) {
   const active = activeApplication()
   if (!active || session.task) throw Error('请先在桌面模式聚焦目标应用并停止当前任务')
   const command = text.trim().replace(/^\/prefs\b/i, '').trim() || 'list'
-  if (command !== 'list') {
+  if (command !== 'list' && command !== 'list app' && command !== 'list all' && command !== 'global list') {
     const { response } = await dialog.showMessageBox(win, {
-      message: command === 'recover' ? '备份并重置所有应用的损坏偏好文件？' : active.app, detail: command + '\n偏好保存在本机，并随该应用的单模型文字任务发给所选模型。',
-      buttons: ['Cancel', 'OK'], defaultId: 0, cancelId: 0,
+      message: command === 'recover' ? '备份并重置所有应用的损坏偏好文件？' : active.app,
+      detail: command + '\n偏好保存在本机，仅在授权范围内随单模型文字任务发给当前所选模型。',
+      buttons: ['Cancel', 'OK'],
+      defaultId: 0,
+      cancelId: 0,
     })
     if (!response) return
     const now = activeApplication()
     if (now?.id !== active.id || now.app !== active.app || session.task) throw Error('应用已切换')
-    if (command === 'recover') preferences.recover()
-    else preferences.edit(active.app, command)
+    runPrefsCommand(preferences, text, { activeApp: active, currentActiveApp: now, confirmed: true })
+    send('preferencesState', preferences.snapshot(active.app))
   }
-  const notes = preferences.list(active.app)
+  const snap = preferences.snapshot(active.app)
+  const appLines = snap.appNotes.map((note, i) => `${i + 1}. ${note}`)
+  const globalLines = snap.globalNotes.map((note, i) => `G${i + 1}. ${note}`)
   await dialog.showMessageBox(win, {
-    message: active.app + ' · ' + notes.length + '/5',
-    detail: notes.map((note, i) => (i + 1) + '. ' + note).join('\n') || '/prefs add …',
+    message: `${active.app} · ${snap.appNotes.length}/5 (Global ${snap.globalNotes.length}/12)`,
+    detail: [...appLines, ...globalLines].join('\n') || '/prefs add …',
   })
 }
 
@@ -995,7 +1431,83 @@ async function manageMcp(client) {
 }
 
 const host = {
-  preferences: () => bindPreferences(preferences, activeApplication),
+  preferences: (taskMeta) =>
+    preferences
+      ? bindPreferences(preferences, activeApplication, {
+          getRecipient: currentPreferenceRecipient,
+          isSharingEnabled: () =>
+            Boolean(control && session.config.desktop && !selecting && !sharedLive && !trayController?.captureBlocked()),
+          matchAppPolicy,
+          getPolicyRules: () => appPolicyStore?.snapshot?.() ?? null,
+          task: {
+            mode: session.config.mode,
+            brain: session.config.brain,
+            modelSlot: session.config.modelSlot,
+            instructions: session.config.instructions,
+            ...taskMeta,
+          },
+        })
+      : undefined,
+  classifyFollowUp: (input, signal) => followUpRouter?.classifyFollowUp(input, signal) ?? null,
+  hasVisibleProgress,
+  knownApps: () => knownAppIndex.snapshot(),
+  runKnownApp: (cmd, { guide, dryRun, approve, signal }) =>
+    executeKnownAppAction(cmd, {
+      catalog: () => knownAppIndex.snapshot(),
+      guide,
+      dryRun,
+      signal,
+      rules: () => appPolicyStore?.snapshot?.() ?? null,
+      matchAppPolicy,
+      getPolicyRevision: () => appPolicyStore?.snapshot?.()?.revision ?? 0,
+      assertAuthorized: () => {
+        if (trayController?.captureBlocked()) throw Error('桌面控制已暂停')
+        control?.assertDisplay()
+      },
+      approve,
+      openPath: (appPath) => shell.openPath(appPath),
+      switchApp: async (appInfo) => {
+        if (!control) throw Error('请先开启桌面控制')
+        layouts ??= windowLayout(control.driver)
+        return layouts.run(
+          { op: 'switch', name: appInfo.name },
+          () => {
+            control.assertDisplay()
+            return { area: control.area, workArea: screen.getDisplayMatching(control.area).workArea }
+          },
+          async (labels) => (labels.length === 1 ? 0 : -1),
+        )
+      },
+    }),
+  isolatedWorkflow: {
+    run: (req, opts) => isolatedWorkflow.run(req, opts),
+    stop: (reason) => isolatedWorkflow.stop(reason),
+    reportUserInput: (detail) => isolatedWorkflow.reportUserInput(detail),
+    capabilities: () => isolatedWorkflow.capabilities(),
+  },
+  checkPolicyBeforeApproval: ({ action: act, task, config: cfg }) => {
+    if (!actionPolicyGuard || !control) return { allowed: true }
+    const snap = appPolicyStore?.snapshot?.()
+    if (!snap?.corrupted && (!snap?.rules || snap.rules.length === 0)) return { allowed: true }
+    return actionPolicyGuard.checkBeforeApproval({
+      action: act,
+      channel: task?.external ? 'mcp' : task?.workflow ? 'workflow' : 'foreground',
+      area: control.area,
+      guide: Boolean(cfg?.guide),
+    })
+  },
+  releasePolicyTicket: (ticket) => {
+    if (ticket && actionPolicyGuard) actionPolicyGuard.releaseTicket(ticket)
+  },
+  onActionDispatched: (info) => {
+    yieldController?.noteActionDispatched?.(info)
+  },
+  onYieldInvalidate: (reason) => {
+    if (reason && ['escape', 'cancelled', 'user_rejected', 'timeout', 'superseded', 'revise', 'revise-wait', 'policy-revoked'].includes(reason)) {
+      yieldController?.noteHardStop?.(reason)
+    }
+  },
+  groundingReview,
   gridCommand(text) {
     if (!control || session.task || selecting || sharedLive || trayController?.captureBlocked()) return null
     return grid.command(text)
@@ -1162,7 +1674,17 @@ const host = {
         }
       },
       ask: (data, strip) => chooseTarget(provider, data, strip, signal),
-      crop: async items => controlStrip(electron.nativeImage, await image(signal), owner.area, items),
+      crop: async (items) =>
+        controlStrip(electron.nativeImage, await image(signal), owner.area, items, {
+          excludedRects: lastPrivacyMaskRects,
+          protectedRects: session.task?.axContext?.protectedRects ?? [],
+        }),
+      getFrameMeta: () => ({
+        frameId: lastObservedFrameId,
+        revision: privacyGate.getRevision(),
+        scrollSeq: control?.wheelSeq ?? 0,
+      }),
+      onInvalidate: (reason) => groundingReview.notifyChange(reason),
     })
   },
   resolveControlName(cmd, signal) {
@@ -1310,17 +1832,33 @@ const host = {
       timing('inference', start)
       return actions
     }
-    const frame =
-      feedback ?? (await observeFrame(task, signal, task.config.speed === 'fast' && !task.config.localOcr))
+    let frame = feedback
+    if (!frame && control && task.config.stateObserver && stateObserver && task.rounds > 1) {
+      const evidence = await stateObserver.requestEvidenceForPlan(
+        {
+          expectedFocus: focusToken(),
+          highRisk: Boolean(task.requiresApproval),
+          requiresVisualGrounding: Boolean(!task.axContext && !task.controls),
+          permission: 'original',
+        },
+        { signal },
+      )
+      signal.throwIfAborted()
+      if (evidence.mode === 'blocked') throw Error('当前窗口受隐私策略限制，已暂停观察')
+      task.observerContext = evidence.promptContext
+      if (evidence.mode === 'full_frame') frame = evidence.fullFrame?.frame
+    }
+    frame ??= await observeFrame(task, signal, task.config.speed === 'fast' && !task.config.localOcr)
     timing('capture', started)
     signal.throwIfAborted()
+    if (control) guardOutboundPayload({ gate: privacyGate, frame })
     task.watchFrame(frame, task.config.speed === 'fast' && !task.config.localOcr)
     const index = task.history.length
     if (task.verifySelection) {
       const action = task.history.at(-1)
       const verified = await confirmListSelection(fastDecider, {
         label: task.verifySelection, action, signal, activity: task.activity,
-        frame: selectionPanels(electron.nativeImage, executedActions.get(task.activity)?.scene?.frame, frame, action),
+        frame: guardedSelectionPanels(executedActions.get(task.activity)?.scene?.frame, frame, action),
       })
       if (!verified) throw Error('未能确认目标变化，请检查屏幕')
       const current = targets.describeFrame(await recentImage(signal, true, performance.now()))
@@ -1418,10 +1956,45 @@ const host = {
     const inference = performance.now()
     const native = nativePlanner(task.config.modelSlot, provider)
     const axContext = control && task.config.axTree && !scene ? task.axContext : null
+    const effortResolution = currentEffortResolution(task)
     const view = {
       ...task,
+      effortResolution,
       controls: control ? undefined : (scene?.controls ?? geometry),
       axContext: axContext ?? undefined,
+    }
+    if (control && task.config.experimentalAlignmentMode && task.config.experimentalAlignmentMode !== 'baseline_veto') {
+      const patchMap =
+        !axContext && !scene?.labels?.length
+          ? canvasLandmarks(electron.nativeImage, frame, {
+              scaleFactor: control.display?.scaleFactor ?? 1,
+              area: control.area,
+              excludedRects: lastPrivacyMaskRects,
+              protectedRects: axContext?.protectedRects ?? [],
+            })
+          : null
+      view.groundingSnapshot = buildGroundingCandidates({
+        ax: axContext,
+        ocr: scene?.labels ?? null,
+        numbers: controlNumbers.getActiveItems?.() ?? null,
+        colorPatches: patchMap?.patches ?? null,
+        frameContext: {
+          frameId: digest(frame),
+          windowId: String(focusToken() ?? ''),
+          area: control.area,
+          scaleFactor: control.display?.scaleFactor ?? 1,
+          revision: privacyGate.getRevision(),
+          scrollSeq: control.wheelSeq ?? 0,
+          visible: true,
+          capturedAt: Date.now(),
+          rules: appPolicyStore?.snapshot?.() ?? { revision: 0, rules: [] },
+          matchAppPolicy,
+          excludedRects: lastPrivacyMaskRects,
+          protectedRects: axContext?.protectedRects ?? [],
+          sensitiveFocused: axContext?.sensitiveFocused === true,
+          evidence: visualEvidence(electron.nativeImage, frame),
+        },
+      })
     }
     const actions = scene
       ? await planNativeDual(view, scene, native, signal)
@@ -1451,8 +2024,16 @@ const host = {
         (a.name === 'click' || a.name === 'doubleClick' || (a.name === 'key' && a.key === 'enter'))
       const focusBefore = settle && mayLaunchApp ? focusToken() : null
       const owner = control, task = session.task
-      const perform = observe => owner.perform(a, cfg, signal, position => {
-        assertFocus?.(position)
+      const perform = observe => owner.perform(a, cfg, signal, (position, desktopFocus) => {
+        if (task?.policyTicket && actionPolicyGuard) {
+          actionPolicyGuard.assertBeforeInput(task.policyTicket, {
+            action: a,
+            channel: task?.external ? 'mcp' : task?.workflow ? 'workflow' : 'foreground',
+            area: owner.area,
+            point: position ?? undefined,
+          })
+        }
+        assertFocus?.(position, desktopFocus)
         observe?.(position)
       }, beforePress, verifyAx, reportInputProgress)
       if (a.name === 'scroll' && task?.local && !task.external && !task.history.length && !task.flow &&
@@ -1530,11 +2111,20 @@ const host = {
   },
   cancel(reason) {
     lastUndo = null
+    followUpRouter?.cancel(reason || 'cancelled', { pauseIfActive: false })
     notesSearch?.abort()
     selection?.close()
     grid.clear()
     endDemo()
     arranging?.abort()
+    endCalendarSession(reason || 'cancelled')
+    documentTools?.cancelActive?.()
+    quickActionRunner?.cancelPending?.(reason || 'cancelled')
+    oneShotGuide?.stop?.(reason || 'cancelled')
+    groundingReview.notifyChange(reason || 'cancelled')
+    stateObserver?.stop?.(reason || 'cancelled')
+    localDualScheduler?.abortAll?.(reason || 'cancelled')
+    isolatedWorkflow.stop(reason || 'user-stopped')
     // Retire queued audio too: a question decoded after the correction
     // deadline must not start a new task on an idle session.
     if (reason === 'timeout' && session.task?.awaitingRevision && (mic || ptt.isActive())) stopMic('revision-timeout')
@@ -1617,6 +2207,16 @@ function endWindowShare() {
 
 function escapeSession() {
   endWindowShare()
+  yieldController?.noteHardStop?.('escape')
+  followUpRouter?.cancel?.('escape', { pauseIfActive: false })
+  oneShotGuide?.notifyActivity?.({ type: 'escape' })
+  quickActionRunner?.cancelPending?.('escape')
+  endCalendarSession('escape')
+  documentTools?.cancelActive?.()
+  isolatedWorkflow.stop('escape')
+  groundingReview.notifyChange('escape')
+  stateObserver?.stop?.('escape')
+  localDualScheduler?.abortAll?.('escape')
   if (selecting) return
   stopLive('escape')
   stopSpeaking('escape')
@@ -1671,6 +2271,279 @@ const session = new Session(host, (state) => {
       : state,
   )
 })
+
+// Keep the task Activity, AbortController and observations in the main process.
+function publicYieldState({ taskId, controller, observation, ...state }) {
+  return state
+}
+
+const yieldController = createYieldController({
+  getSnapshot: () => ({
+    taskId: session.task?.activity ?? null,
+    taskVersion: session.task?.revisions?.length ?? 0,
+    phase: session.state.phase,
+    controller: session.controller,
+    budgetBlocked: Boolean(session.task?.activity?.budget?.blocked),
+    revoked: !control,
+    screenLocked: Boolean(screenLocked || (process.platform === 'darwin' && macScreenLocked())),
+    awaitingApproval: Boolean(
+      session.approval || session.state.phase === 'review' || session.task?.pausedDuring === 'review',
+    ),
+    awaitingRevision: Boolean(session.task?.awaitingRevision),
+    inputOutcomeUnknown: Boolean(
+      session.task?.inputInFlight || session.task?.interruptedInput || session.task?.unresolvedInput,
+    ),
+    sensitiveAction: Boolean(session.task?.axContext?.sensitiveFocused || session.task?.sensitiveDraft),
+    voiceHold: Boolean(session.voiceHold),
+    voiceBargeIn: Boolean(session.task?.voiceBargeIn),
+    nonResumableTask: Boolean(
+      session.task?.pointing ||
+        session.task?.observing ||
+        session.task?.backgroundBrowser ||
+        session.task?.isolatedWorkflow ||
+        session.task?.external ||
+        session.task?.live ||
+        session.task?.walkthrough ||
+        session.config.guide ||
+        session.task?.checkpoint ||
+        session.task?.workflow?.disambiguation,
+    ),
+  }),
+  onEvent: (ev) => send('yieldState', publicYieldState(ev)),
+  requestReobserve: async ({ yieldId, taskId, taskVersion, signal }) => {
+    if (!control) throw Error('桌面控制已退出')
+    control.assertDisplay()
+    const task = session.task
+    const target = task?.planningFocus
+    const canReplan = () => session.task === task && target != null && focusToken() === target &&
+      !task.local && !task.workflow && !task.flow && !task.inputInFlight && !task.interruptedInput &&
+      !task.unresolvedInput && !task.history?.length
+    if (!canReplan()) return { effectStatus: 'unknown' }
+    const frame = await image(signal, true)
+    signal.throwIfAborted()
+    return {
+      yieldId,
+      taskId,
+      taskVersion,
+      fresh: true,
+      observedAt: Date.now(),
+      frameHash: digest(frame),
+      effectStatus: canReplan() ? 'ready' : 'unknown',
+    }
+  },
+  onResume: () => {
+    supersedeSpeech()
+    void session.resume()
+  },
+  onSkipCompleted: () => {
+    if (session.task?.pending?.length) session.task.pending.shift()
+    supersedeSpeech()
+    void session.resume()
+  },
+})
+
+function syncFollowUpRouter() {
+  if (!sessionReady) return
+  followUpRouter?.cancel?.('reconfigure', { pauseIfActive: false })
+  followUpRouter = createFollowUpRouter({
+    session,
+    decisionProvider: fastProvider,
+    timeoutMs: 3000,
+    minConfidence: 0.55,
+    onManualRequired(info) {
+      send('followUpManual', {
+        runningTaskTitle: info.runningTaskTitle,
+        canRevise: info.canRevise,
+        reason: info.reason,
+      })
+    },
+  })
+}
+sessionReady = true
+syncFollowUpRouter()
+
+const voiceReadiness = createVoiceReadiness({
+  deviceStartTimeoutMs: 4000,
+  streamStallTimeoutMs: 3500,
+  onStateChange: (snapshot) => send('voiceReadiness', snapshot),
+  onReady: () => {
+    timing('speechReady', openedMicAt)
+    send('voiceReady')
+  },
+  onStalled: (snapshot) => send('voiceReadiness', snapshot),
+})
+
+const stableFinal = createStableFinalGate({
+  continuous: Boolean(session.config.continuous),
+  shortPauseMs: 420,
+  repairPauseMs: 1200,
+  isEcho: (text) => tts.isEcho(text),
+  onPauseActive: () => {
+    if (session.controller) session.takeOver('正在听你的新指令', { voiceBargeIn: true })
+  },
+  onStableFinal: (event) => {
+    if (!event?.text) return
+    if (event.route === 'stop') return session.stop()
+    if (event.route === 'pause') return session.takeOver('语音暂停')
+    void routeFinalUtterance(event.text, { voice: true, route: event.route })
+  },
+  onCancel: () => {
+    if (session.task) session.stop('语音已取消')
+    send('transcript', { text: '', final: true })
+  },
+  onIncomplete: () => {
+    send('transcript', { text: '请再说一遍，或输入完整指令', final: true, hint: true })
+  },
+})
+
+const wakeWarmup = createWakeWarmup({
+  canWarm: () =>
+    Boolean(
+      win &&
+        !win.isDestroyed() &&
+        win.isVisible() &&
+        !win.isMinimized() &&
+        !trayController?.captureBlocked() &&
+        !mic &&
+        !testingMic &&
+        !voiceTest.active,
+    ),
+  warmSpeech: () => (standby || control || practiceReady) && warmSpeech(),
+  warmAx: () => Boolean(control && (session.config.localAx || session.config.axTree) && (getAxCollector()?.warmup(), true)),
+  warmKnownApps: () => knownAppIndex.snapshot(),
+  getSelectedEndpoint: () => resolveSelectedModelEndpoint(config, session.config),
+  pool: modelPool,
+  onTiming: timing,
+})
+
+function syncStateObserver() {
+  stateObserver?.stop?.('reconfigure')
+  const enabled = Boolean(session.config.stateObserver)
+  const localProvider = session.config.observerLocalProvider || ''
+  const localModelName = session.config.observerLocalModel || ''
+  stateObserver = createStateObserver({
+    enabled,
+    maxFrames: 8,
+    maxEvents: 16,
+    maxAgeMs: 15_000,
+    minConfidence: 0.65,
+    matchPolicy: (identity) => matchAppPolicy(appPolicyStore?.snapshot?.() ?? { revision: 0, rules: [] }, identity),
+    sanitize: (obs) => {
+      const st = privacyGate.status()
+      if (st.paused) return { paused: true, reason: st.pauseReason }
+      return obs
+    },
+    localModel:
+      enabled && localProvider && localModelName
+        ? createLocalModelObserver({
+            provider: localProvider,
+            model: localModelName,
+            timeoutMs: 2000,
+          })
+        : null,
+    isAuthorized: () => Boolean(control && !control.closed && !trayController?.captureBlocked()),
+    requestFreshFrame: async ({ signal }) => {
+      const frame = await observeFrame(session.task, signal, false)
+      return { frame, ...screenshotSize(frame) }
+    },
+  })
+}
+syncStateObserver()
+
+const livePrivacy = createLivePrivacyBridge({
+  gate: privacyGate,
+  captureMasked: (sig) => captureMaskedWithMeta(sig, true),
+  onPause: (info) => {
+    send('privacyState', privacyStatusSnapshot())
+    activeLive()?.notifyDisplayChanged?.()
+    stopLiveFrameLoop()
+    if (info?.message) send('error', info.message)
+  },
+})
+
+const bridgePrivacy = createBridgeObserveGuard({
+  gate: privacyGate,
+  captureMasked: (sig) => captureMaskedWithMeta(sig, false),
+  sessionType: axSessionType(),
+})
+
+function tryIdlePreferenceIntent(text, { voice = false } = {}) {
+  if (session.task || sharedLive || !preferences) return false
+  const intent = parsePreferenceIntent(text, {
+    idle: true,
+    activeApp: activeApplication(),
+    source: voice ? 'voice' : 'text',
+  })
+  if (!intent) return false
+  if (intent.blocked) {
+    send('error', intent.message)
+    return true
+  }
+  if (intent.action === 'skip-once') {
+    preferences.setSkipOnce(intent.enabled)
+    send('preferencesState', preferences.snapshot(activeApplication()?.app ?? null))
+    return true
+  }
+  if (intent.action === 'undo') {
+    preferences.undo()
+    send('preferencesState', preferences.snapshot(activeApplication()?.app ?? null))
+    return true
+  }
+  send('preferenceProposal', { ...intent, id: randomUUID() })
+  return true
+}
+
+function routeIdleCommand(commandText, { voice = false, draft = null, flow = null, route = undefined } = {}) {
+  if (tryIdlePreferenceIntent(commandText, { voice })) {
+    draft?.cancel?.()
+    flow?.cancel?.()
+    return { handled: true, source: 'preference-intent' }
+  }
+  if (quickActionRunner) {
+    const qa = quickActionRunner.handleCommand(commandText, { voice })
+    if (qa?.matched) {
+      draft?.cancel?.()
+      flow?.cancel?.()
+      return qa
+    }
+    if (qa?.ambiguous) {
+      draft?.cancel?.()
+      flow?.cancel?.()
+      send('error', qa.message)
+      return qa
+    }
+  }
+  if (shouldRunWorkflow(commandText)) {
+    draft?.cancel?.()
+    flow?.cancel?.()
+    try {
+      workflowRunner.handleCommand(commandText, { voice })
+    } catch (e) {
+      send('error', e.message)
+    }
+    return { handled: true, source: 'workflow' }
+  }
+  const result = session.submit(commandText, {
+    voice,
+    voiceActivity: draft?.activity,
+    flow,
+    route,
+  })
+  if (draft && session.task?.activity !== draft.activity) draft.cancel()
+  return result
+}
+
+async function routeFinalUtterance(commandText, { voice = false, draft = null, flow = null, route = undefined } = {}) {
+  yieldController.cancel('new-instruction')
+  if (session.task && !session.task.walkthrough && !session.task.tutorial && followUpRouter && !flow) {
+    const routed = await followUpRouter.handleUtterance(commandText, { voice, final: true })
+    if (routed?.handled) {
+      draft?.cancel?.()
+      return routed.work
+    }
+  }
+  return routeIdleCommand(commandText, { voice, draft, flow, route })
+}
 
 const overlayCaptureGuard = createOverlayCaptureGuard({
   isAlive: () => Boolean(overlay && !overlay.isDestroyed()),
@@ -1785,7 +2658,7 @@ const turns = new SpeechTurns({
     startStream(turn)
     return new VoiceFlow({
       config: settings,
-      focus: () => (control ? focusToken() : 'canvas'),
+      focus: () => (control ? focusTokenWithPolicyRevision(focusToken(), privacyGate.getRevision()) : 'canvas'),
       canLocate: (unit) => {
         const current = stream.peek({ maxAge: 900 })
         return current && targets.matchesFrame(unit.goal, current.frame)
@@ -1861,24 +2734,7 @@ const turns = new SpeechTurns({
     const draft = turns.current?.draft
     const flow = turns.current?.flow
     const commandText = flow?.finalText || text
-    if (shouldRunWorkflow(commandText)) {
-      draft?.cancel()
-      flow?.cancel?.()
-      try {
-        workflowRunner.handleCommand(commandText, { voice: true })
-      } catch (e) {
-        send('error', e.message)
-      }
-      return
-    }
-    const result = session.submit(commandText, {
-      voice: true,
-      voiceActivity: draft?.activity,
-      flow,
-      route,
-    })
-    if (draft && session.task?.activity !== draft.activity) draft.cancel()
-    return result
+    return routeFinalUtterance(commandText, { voice: true, draft, flow, route })
   },
   stop: () => session.stop(),
 })
@@ -2010,15 +2866,7 @@ const ptt = new PttSession({
       void arrangeWindow(text).catch(error => send('error', error.message))
       return
     }
-    if (shouldRunWorkflow(text)) {
-      try {
-        workflowRunner.handleCommand(text, { voice: true })
-      } catch (e) {
-        send('error', e.message)
-      }
-      return
-    }
-    session.submit(text, { voice: true })
+    void routeFinalUtterance(text, { voice: true })
   },
   onDiscard: (reason, text) => {
     send('voiceStage', '')
@@ -2068,7 +2916,7 @@ async function captureLiveFrame(force = false) {
   try {
     control.assertDisplay()
     const beforeFocus = focusToken()
-    const frame = await image(controller.signal, true)
+    const { frame, privacy } = await livePrivacy.captureAndVerify(controller.signal)
     const afterFocus = focusToken()
     if (controller.signal.aborted || activeLive() !== live || !live.ready || !live.screenSharing) return
     if (beforeFocus !== afterFocus || turnId !== live.turnId) return
@@ -2077,11 +2925,13 @@ async function captureLiveFrame(force = false) {
       displayId: control.display.id,
       regionKey: liveRegionKey(),
       focusToken: afterFocus,
+      policyRevision: privacy?.revision ?? privacyGate.getRevision(),
       evidence,
       reliable: Boolean(evidence),
       force,
     })
-  } catch {
+  } catch (err) {
+    if (err?.code === 'privacy_pause') send('privacyState', privacyStatusSnapshot())
     if (!controller.signal.aborted && activeLive() === live && live.screenSharing) {
       live.notifyDisplayChanged()
       stopLiveFrameLoop()
@@ -2406,6 +3256,8 @@ function stopMic(reason = 'mic-stop') {
     if (reason === 'mic-restart' || session.voiceHold) session.takeOver()
     else session.stop()
   }
+  voiceReadiness.stop(reason)
+  stableFinal.reset(reason)
   turns.reset()
   mic = false
   openedMicAt = -Infinity
@@ -2434,6 +3286,15 @@ function dispose({ keepSpeech = false } = {}) {
   layouts = null
   disableDictation()
   endWindowShare()
+  endCalendarSession('dispose')
+  documentTools?.cancelActive?.()
+  quickActionRunner?.cancelPending?.('dispose')
+  oneShotGuide?.stop?.('dispose')
+  yieldController?.noteHardStop?.('dispose')
+  groundingReview.notifyChange('dispose')
+  stateObserver?.stop?.('dispose')
+  localDualScheduler?.abortAll?.('dispose')
+  isolatedWorkflow.stop('dispose')
   pendingPortal?.abort()
   pendingPortal = null
   backgroundBrowser.cancel()
@@ -2442,6 +3303,7 @@ function dispose({ keepSpeech = false } = {}) {
   audio.stopAll('dispose')
   stopMic('dispose')
   if (!keepSpeech) speech.close()
+  followUpRouter?.cancel?.('dispose', { pauseIfActive: false })
   session.forget()
   closeCodexRuntime()
   controlNumbers.invalidate('scope_changed')
@@ -2458,6 +3320,9 @@ function dispose({ keepSpeech = false } = {}) {
 // Reopening the window must never restore desktop sharing or an unfinished task.
 function suspendCaptureAndBridge(reason = 'tray-hide') {
   const wasDesktop = !!control
+  wakeWarmup.suspend()
+  yieldController?.noteHardStop?.(reason)
+  oneShotGuide?.notifyActivity?.({ type: reason === 'lock' ? 'locked' : 'tray-hidden' })
   if (selecting && !selecting.isDestroyed?.()) selecting.destroy()
   if (trayController?.isHidden() || reason === 'quit') {
     bridge?.suspendDesktop?.('应用已隐藏到托盘，桌面访问已暂停，请重新唤出并授权桌面共享')
@@ -2795,32 +3660,92 @@ async function configure(options, notify = true) {
         timing,
         overlay: mark,
         locate: host.locate,
-        focus: (id) => {
+        focus: (id, noForeground) => {
           localAx.observeFocus(id)
-          session.observeFocus(id)
+          session.observeFocus(id, noForeground)
           controlNumbers.observeFocus(id)
+          groundingReview.notifyChange('focus_changed')
+          const appId = id != null ? String(control?.driver?.focusPid?.(id) ?? id) : null
+          const winEvent = { type: 'window-change', windowId: id != null ? String(id) : null, appId }
+          walkthroughEngine.notifyActivity?.(winEvent)
+          oneShotGuide?.notifyActivity?.(winEvent)
         },
         scroll: () => {
           if (lastUndo) lastUndo = null
+          yieldController.cancel('scroll')
           controlNumbers.notifyScroll()
+          groundingReview.notifyChange('scroll')
+          walkthroughEngine.notifyActivity?.({ type: 'scroll' })
+          oneShotGuide?.notifyActivity?.({ type: 'scroll' })
+        },
+        dodgePanel: (act, padding) => {
+          if (!capsuleShell || capsuleShell.getState().mode !== 'capsule' || !control) return false
+          return Boolean(
+            capsuleShell.dodgeForTarget({
+              action: act,
+              area: control.area,
+              sample: control.sample,
+              padding,
+            })?.moved,
+          )
+        },
+        assertPolicyBeforeActivate: (target) => {
+          if (!actionPolicyGuard) return
+          const snap = appPolicyStore?.snapshot?.()
+          if (!snap?.corrupted && (!snap?.rules || snap.rules.length === 0)) return
+          const res = actionPolicyGuard.checkBeforeApproval({
+            action: { name: 'activate' },
+            target: desktopWindowIdentity(target),
+            channel: 'foreground',
+            area: control?.area,
+          })
+          if (!res.allowed) throw Error(res.message || '当前应用受隐私策略限制，已阻止激活')
+          actionPolicyGuard.releaseTicket(res.ticket)
+        },
+        assertPolicyBeforeDrag: (startPt, endPt) => {
+          if (!actionPolicyGuard) return
+          const snap = appPolicyStore?.snapshot?.()
+          if (!snap?.corrupted && (!snap?.rules || snap.rules.length === 0)) return
+          const res = actionPolicyGuard.checkBeforeApproval({
+            action: { name: 'drag' },
+            point: startPt,
+            endPoint: endPt,
+            channel: 'foreground',
+            area: control?.area,
+          })
+          if (!res.allowed) throw Error(res.message || '拖拽起点或终点受隐私策略限制，已阻止操作')
+          actionPolicyGuard.releaseTicket(res.ticket)
         },
         escape: escapeSession,
-        user: ({ onPanel, changedFocus, duringInput, jitter, keyboardOnly }) => {
+        user: (userEvent) => {
+          const { onPanel, changedFocus, keyboardOnly } = userEvent
           if (changedFocus && !arranging) inputEpoch++
-          if (
-            !shouldTakeOver({
-              phase: session.state.phase,
-              countdownMs: session.state.countdownMs,
-              navigation: Boolean(session.task?.navigation || session.task?.backgroundBrowser || session.task?.observing || session.task?.choosingTarget),
-              guide: Boolean(session.config.guide),
-              moveTakeover: Boolean(session.config.moveTakeover),
-              onPanel,
-              changedFocus,
-              duringInput,
-              jitter,
-            })
-          )
-            return
+          if (changedFocus && !onPanel) {
+            walkthroughEngine.notifyActivity?.({ type: 'click' })
+            oneShotGuide?.notifyActivity?.({ type: 'click' })
+          }
+          const decision = classifyPointerTakeover({
+            phase: session.state.phase,
+            countdownMs: session.state.countdownMs,
+            navigation: Boolean(
+              session.task?.navigation ||
+                session.task?.backgroundBrowser ||
+                session.task?.isolatedWorkflow ||
+                session.task?.observing ||
+                session.task?.choosingTarget,
+            ),
+            guide: Boolean(session.config.guide),
+            moveTakeover: Boolean(session.config.moveTakeover),
+            channel: 'foreground',
+            ...userEvent,
+          })
+          if (session.state.phase === 'paused' && (changedFocus || (!onPanel && !userEvent.jitter)))
+            yieldController.cancel('user-input')
+          if (decision.action === 'ignore') return
+          if (decision.action === 'stop') {
+            yieldController.noteHardStop(decision.reason)
+            return escapeSession()
+          }
           if (keyboardOnly && ptt.isActive() && ptt.currentId() === globalPttController?.activeId())
             return ptt.keyboardTakeover()
           if (!onPanel && (changedFocus || turns.acoustic || (turns.current && !turns.current.committed)))
@@ -2829,7 +3754,20 @@ async function configure(options, notify = true) {
           const liveActiveAction = Boolean((session.controller && session.task?.live) || live?.pendingCalls.size > 0)
           if (!onPanel && liveActiveAction) live?.interrupt('takeover')
           else if (!onPanel && live?.protocol?.busy) live.interrupt('takeover')
-          session.takeOver()
+          const taskId = session.task?.activity
+          const taskVersion = session.task?.revisions?.length ?? 0
+          const originController = session.controller
+          const took = session.takeOver()
+          if (took && taskId) {
+            yieldController.beginYield({
+              taskId,
+              taskVersion,
+              controller: originController,
+              reason: decision.reason,
+              autoResume: Boolean(session.config.autoResumeOnYield),
+              autoResumeEligible: decision.autoResumeEligible,
+            })
+          }
         },
         fault: (reason) => {
           closeSession()
@@ -2844,7 +3782,22 @@ async function configure(options, notify = true) {
     if (!app.isPackaged && process.env.SKYDIVE_BG_ALLOW_LOOPBACK === '1') {
       effectiveSettings = { ...effectiveSettings, backgroundBrowserAllowLoopback: true }
     }
+    effectiveSettings = {
+      ...effectiveSettings,
+      autoResumeOnYield: Boolean(options?.autoResumeOnYield),
+      effort: typeof options?.effort === 'string' ? options.effort : requestedEffort || 'auto',
+      stateObserver: Boolean(options?.stateObserver),
+      observerLocalProvider: typeof options?.observerLocalProvider === 'string' ? options.observerLocalProvider : '',
+      observerLocalModel: typeof options?.observerLocalModel === 'string' ? options.observerLocalModel : '',
+      experimentalAlignmentMode:
+        ['baseline_veto', 'snap_point', 'snap_bbox'].includes(options?.experimentalAlignmentMode)
+          ? options.experimentalAlignmentMode
+          : 'baseline_veto',
+    }
+    requestedEffort = effectiveSettings.effort
     session.config = effectiveSettings
+    stableFinal.setContinuous(Boolean(effectiveSettings.continuous))
+    syncStateObserver()
     controlNumbers.notifyLocalAxChanged(effectiveSettings.localAx === true)
     if (effectiveSettings.localAx || effectiveSettings.axTree) getAxCollector()?.warmup()
     else closeAxCollector()
@@ -2858,9 +3811,10 @@ async function configure(options, notify = true) {
     throw e
   }
   if (notify) send('configured', effectiveSettings)
+  send('modelEffortChanged', { ...currentEffortResolution(), localDual: localDualScheduler?.snapshot?.() ?? null })
   const capabilityNotice = control?.capabilities?.warnings?.length ? control.capabilities.warnings.join('；') : ''
   session.update('idle', capabilityNotice)
-  warmSpeech(effectiveSettings.speed)
+  void wakeWarmup.wake()
 }
 
 async function startMic(options = false) {
@@ -2880,6 +3834,7 @@ async function startMic(options = false) {
   liveRun++
   if (mic || ptt.isActive()) stopMic('mic-restart')
   const run = ++voiceRun
+  voiceReadiness.begin(run)
   if (isPtt) {
     // Reserve pointing phrases even when the target is unavailable. Never
     // let a failed local lookup turn into a model-selected coordinate.
@@ -2938,8 +3893,7 @@ async function startMic(options = false) {
     },
     onReady() {
       if (run !== voiceRun || !mic) return
-      timing('speechReady', started)
-      send('voiceReady')
+      voiceReadiness.markDecoderReady(run)
     },
     onUnrecognized(onsetId) {
       if (run !== voiceRun) return
@@ -3004,8 +3958,10 @@ function permissionHandlers() {
   })
 }
 
-async function installSpeechPack(mode, pack) {
+async function installSpeechPack(mode, pack, { sourceId, resume = true } = {}) {
   const args = [join(root, 'tools', 'voice-install.mjs'), '--pack', pack]
+  if (resume !== false) args.push('--resume')
+  if (typeof sourceId === 'string' && sourceId.trim()) args.push('--source', sourceId.trim())
   const offline = mode === 'offline'
   if (offline) {
     const picked = await dialog.showOpenDialog(win, {
@@ -3026,6 +3982,7 @@ async function installSpeechPack(mode, pack) {
     timeout: 900000,
     maxBuffer: 4 * 1024 * 1024,
   })
+  installingChild = download.child
   createInterface({ input: download.child.stdout }).on('line', (line) => {
     const match = /^已下载 (\d+\.\d MB(?: \d+%)?)$/.exec(line)
     if (match) {
@@ -3036,6 +3993,9 @@ async function installSpeechPack(mode, pack) {
   try {
     await download
   } catch (error) {
+    if (error.killed || error.signal === 'SIGTERM') {
+      return { voice: false, canceled: true }
+    }
     if (offline) {
       if (error.stderr?.includes('silero_vad.onnx')) throw Error('离线导入多语言语音包需要同目录下的 silero_vad.onnx')
       if (error.stderr?.includes('校验失败')) throw Error('离线语音归档校验失败，请确认文件完整且为官方语音包')
@@ -3046,6 +4006,8 @@ async function installSpeechPack(mode, pack) {
       return { voice: false, offerMirrors: !base.customVoiceSource && !useMirrors }
     }
     throw Error('语音包安装失败，请检查磁盘空间和写入权限')
+  } finally {
+    if (installingChild === download.child) installingChild = null
   }
   const voice = resolveVoicePack(pack, speechResolveOpts())
   if (!voice) throw Error('请检查语音包路径')
@@ -3111,6 +4073,18 @@ function capabilities() {
     controlCapabilities: control?.capabilities ?? null,
     displays: listDisplays(screen),
     backgroundBrowser: { supported: true, experimental: true },
+    isolatedWorkflow: isolatedWorkflow.capabilities(),
+    macBackground: macBg.capabilities(),
+    appPolicy: appPolicyStore ? { snapshot: appPolicyStore.snapshot() } : null,
+    privacy: privacyStatusSnapshot(),
+    quickActions: quickActionStore ? quickActionStore.list() : [],
+    capsule: capsuleShell ? capsuleShell.getState() : null,
+    companion: companionConfig,
+    oneShotGuide: oneShotGuide ? oneShotGuide.getState() : null,
+    voiceReadiness: voiceReadiness.snapshot(),
+    documentTools: documentTools?.statusSummary?.() ?? null,
+    nativeOps: nativeOperationCapabilities(),
+    modelEffort: { ...currentEffortResolution(), localDual: localDualScheduler?.snapshot?.() ?? null },
     axTree: {
       supported: axSupported,
       disabledByEnv: process.env.SKYDIVE_AX_TREE === '0',
@@ -3193,6 +4167,10 @@ function register() {
       return
     }
     if (!mic || audio.inputOwner?.id !== 'local-mic') return
+    const pcmFrame = voiceReadiness.observePcm(chunk, voiceRun)
+    if (pcmFrame?.speechActive && !tts.isGatingMic() && session.task) {
+      followUpRouter?.freeze?.('speech')
+    }
     let onsetId
     const bargeOnset = bargeInOnset?.push(chunk)
     if (tts.speaking && bargeOnset) {
@@ -3200,6 +4178,7 @@ function register() {
     }
     // Whisper and non-incremental streams may have no partial watchdog.
     // Use the independent playback detector to time a paused continuation.
+    if (bargeOnset) yieldController.cancel('voice-input')
     if (bargeOnset && !onset && !ptt.isActive() && (turns.followUp || turns.discardSegment)) turns.onset()
     if (onset?.push(chunk)) {
       const { task, controller } = session
@@ -3226,7 +4205,12 @@ function register() {
     if (!valid(e)) return
     try {
       if (trayController?.captureBlocked() && (
-        ['configure', 'submit', 'controlNumbers', 'trialRunScroll', 'selectRegion', 'liveStart', 'liveSubmit', 'liveScreenShare', 'liveContinue', 'resume', 'workflowRun', 'workflowDisambiguate'].includes(op) ||
+        ['configure', 'submit', 'controlNumbers', 'trialRunScroll', 'selectRegion', 'liveStart', 'liveSubmit', 'liveScreenShare', 'liveContinue', 'resume', 'workflowRun', 'workflowDisambiguate', 'quickActionRun', 'quickActionSubmitForm', 'quickActionResumePermission', 'nativeOps'].includes(op) ||
+        (op === 'isolatedWorkflow' && data?.action === 'start') ||
+        (op === 'macBackground' && (data?.action === 'perform' || data?.action === 'notesSearch')) ||
+        (op === 'oneShotGuide' && ['teachNext', 'resume', 'suggestWindow', 'fromSelection', 'chooseSuggestion'].includes(data?.action)) ||
+        (op === 'documentTools' && ['pickFiles', 'run', 'commitPreview'].includes(data?.action)) ||
+        (op === 'calendar' && ['authorize', 'commit', 'saveIcs'].includes(data?.action)) ||
         (op === 'voiceTest' && !data?.stop) ||
         (op === 'testMic' && data) || (op === 'mic' && data && data.action !== 'cancel')
       )) throw Error('应用已暂停，请先唤出窗口')
@@ -3322,8 +4306,91 @@ function register() {
           break
         case 'doctor':
           return await runDoctor({ systemPreferences, config, resourcesPath: process.resourcesPath, appRoot: root })
+        case 'diagnosticsRedacted': {
+          const bundle = await collectRedactedDiagnostics({
+            appVersion: app.getVersion(),
+            systemPreferences,
+            config,
+            resourcesPath: process.resourcesPath,
+            appRoot: root,
+            updaterStatus: updater?.status?.() ?? null,
+            shortcuts: { hotkey: shortcut, voiceHotkey: voiceShortcut, conflicts: shortcutConflicts },
+            preferencesSummary: preferences ? preferenceDiagnostics(preferences) : { preserved: true },
+            recentEvents: recentDiagnosticEvents,
+          })
+          return { ...bundle, summary: formatDiagnosticsSummary(bundle) }
+        }
+        case 'exportDiagnostics': {
+          const bundle =
+            data && typeof data === 'object'
+              ? sanitizeReportForExport(data)
+              : sanitizeReportForExport(
+                  await collectRedactedDiagnostics({
+                    appVersion: app.getVersion(),
+                    systemPreferences,
+                    config,
+                    resourcesPath: process.resourcesPath,
+                    appRoot: root,
+                    updaterStatus: updater?.status?.() ?? null,
+                    shortcuts: { hotkey: shortcut, voiceHotkey: voiceShortcut, conflicts: shortcutConflicts },
+                    preferencesSummary: preferences ? preferenceDiagnostics(preferences) : { preserved: true },
+                    recentEvents: recentDiagnosticEvents,
+                  }),
+                )
+          const picked = await dialog.showSaveDialog(win, {
+            title: '导出脱敏诊断报告',
+            defaultPath: 'open-skydive-diagnostics.json',
+            filters: [{ name: 'JSON', extensions: ['json'] }],
+          })
+          if (picked.canceled || !picked.filePath) return { saved: false }
+          writeFileSync(picked.filePath, JSON.stringify(bundle, null, 2) + '\n', { mode: 0o600 })
+          return { saved: true, filePath: picked.filePath }
+        }
         case 'checkUpdate':
-          return await updater.check()
+          return await updater.check({
+            sourceId: typeof data?.sourceId === 'string' ? data.sourceId : undefined,
+            resume: data?.resume !== false,
+          })
+        case 'cancelUpdate':
+          return updater.cancel({ discardPartial: Boolean(data?.discardPartial) })
+        case 'acknowledgeUpgrade':
+          return updater.acknowledgeUpgrade()
+        case 'listUpdateSources':
+          return updater.listSources()
+        case 'setUpdateSource':
+          return updater.setSource(data?.sourceId)
+        case 'importOfflineUpdate': {
+          const picked = await dialog.showOpenDialog(win, { properties: ['openFile'] })
+          if (picked.canceled || !picked.filePaths?.[0]) return updater.status()
+          return await updater.importOfflineUpdate({
+            filePath: picked.filePaths[0],
+            version: data?.version,
+            expectedSha256: data?.expectedSha256,
+          })
+        }
+        case 'probeVoiceSources': {
+          const pack = parseSpeechPackId(data?.pack ?? speechPack ?? DEFAULT_SPEECH_PACK) || DEFAULT_SPEECH_PACK
+          return await resolveVoiceSources({ pack })
+        }
+        case 'cancelVoiceInstall': {
+          if (!installingChild) return { cancelled: false }
+          try {
+            installingChild.kill('SIGTERM')
+          } catch {}
+          return { cancelled: true }
+        }
+        case 'openPractice':
+          if (control) await configure({ ...defaults })
+          return { ok: true }
+        case 'openModelSetup':
+          send('openModelSetup', { source: 'setupJourney' })
+          return { ok: true }
+        case 'setHotkey':
+          if (!shortcutManager) return { ok: false, error: '快捷键管理未就绪' }
+          if (typeof data?.hotkey === 'string' && data.hotkey.trim()) {
+            return shortcutManager.update({ voiceToggle: data.hotkey.trim() })
+          }
+          return shortcutManager.status()
         case 'setAutoUpdate':
           return updater.setAutoCheck(Boolean(data))
         case 'setMcpBridge':
@@ -3501,7 +4568,10 @@ function register() {
           if (selecting || config.voicePath) throw Error('请检查语音包路径')
           const source = op === 'importVoice' ? 'offline' : mode === 'mirrors' ? 'mirrors' : 'direct'
           voiceProgress = source === 'offline' ? null : ''
-          installing = installSpeechPack(source, pack).finally(() => {
+          installing = installSpeechPack(source, pack, {
+            sourceId: typeof data?.sourceId === 'string' ? data.sourceId : undefined,
+            resume: data?.resume !== false,
+          }).finally(() => {
             installing = null
             voiceProgress = ''
           })
@@ -3616,11 +4686,7 @@ function register() {
           if (typeof data === 'string') {
             supersedeSpeech({ pause: session.isFollowUp(data) })
             activeLive()?.interrupt('superseded')
-            if (shouldRunWorkflow(data)) {
-              workflowRunner.handleCommand(data, { voice: false })
-            } else {
-              session.submit(data)
-            }
+            await routeFinalUtterance(data, { voice: false })
           }
           break
         case 'workflowList':
@@ -3743,10 +4809,328 @@ function register() {
                 return !control && !sharedLive && !selecting && !session.task && !mic && !ptt.isActive() &&
                   !trayController?.captureBlocked() && settings === session.config && connection === config
               },
+              privacy: {
+                gate: privacyGate,
+                platform: process.platform,
+                sessionType: axSessionType(),
+              },
             })
           }
           if (!windowViewer) throw Error('Window sharing ended')
           return await windowViewer.request(data)
+        }
+        case 'yieldCancel':
+          yieldController.cancel('user-cancelled', { yieldId: data?.yieldId })
+          return { ok: true, state: publicYieldState(yieldController.getState()) }
+        case 'yieldState':
+          return publicYieldState(yieldController.getState())
+        case 'appPolicyState':
+          return { snapshot: appPolicyStore ? appPolicyStore.snapshot() : { revision: 0, rules: [], corrupted: false, canUndo: false } }
+        case 'appPolicyApps':
+          return discoverLocalApps({ platform: process.platform })
+        case 'appPolicySet':
+          if (!appPolicyStore) throw Error('应用隐私策略未初始化')
+          return appPolicyStore.setRule(data)
+        case 'appPolicyRemove':
+          if (!appPolicyStore) throw Error('应用隐私策略未初始化')
+          return appPolicyStore.removeRule(typeof data === 'string' ? data : data?.key)
+        case 'appPolicyUndo':
+          if (!appPolicyStore) throw Error('应用隐私策略未初始化')
+          return appPolicyStore.undo()
+        case 'appPolicyRecover':
+          if (!appPolicyStore) throw Error('应用隐私策略未初始化')
+          return appPolicyStore.recover()
+        case 'privacyStatus':
+          return privacyStatusSnapshot()
+        case 'macBackground': {
+          const actionName = data?.action
+          if (actionName === 'capabilities') return macBg.capabilities()
+          if (actionName === 'diagnose') return macBg.diagnose(data?.request)
+          if (actionName === 'perform') {
+            const owner = await confirmNativeOperation(data)
+            const signal = owner.abortController.signal
+            return await macBg.perform(data?.request, { signal })
+          }
+          if (actionName === 'notesSearch') {
+            const owner = await confirmNativeOperation(data)
+            const signal = owner.abortController.signal
+            return await searchNotesBackground(String(data?.query || ''), {
+              scope: () => {
+                if (owner !== control || owner.closed) throw Error('桌面授权已变化')
+                owner.assertDisplay()
+                return { area: owner.area, front: owner.focusToken() }
+              },
+              signal,
+              policy: {
+                rules: appPolicyStore?.snapshot?.() ?? { revision: 0, rules: [] },
+                getRevision: () => appPolicyStore?.snapshot?.()?.revision ?? 0,
+                matchAppPolicy,
+              },
+            })
+          }
+          throw Error('不支持的后台原生操作')
+        }
+        case 'isolatedWorkflow': {
+          if (data?.action === 'stop') {
+            isolatedWorkflow.stop('user-stopped')
+            return { ok: true }
+          }
+          if (data?.action === 'capabilities') {
+            return isolatedWorkflow.capabilities()
+          }
+          if (data?.action === 'start') {
+            supersedeSpeech()
+            activeLive()?.interrupt('superseded')
+            return await session.runIsolatedWorkflow({
+              workflow: data.workflow,
+              backend: data.backend,
+              stepCap: data.stepCap,
+            })
+          }
+          throw Error('Unsupported isolatedWorkflow action')
+        }
+        case 'quickActionList':
+          return quickActionStore ? quickActionStore.list() : []
+        case 'quickActionSave': {
+          if (!quickActionStore) throw Error('快捷动作存储未初始化')
+          const saved = quickActionStore.save(data)
+          trayController?.refreshMenu()
+          send('quickActionsChanged', quickActionStore.list())
+          return saved
+        }
+        case 'quickActionDelete': {
+          if (!quickActionStore) throw Error('快捷动作存储未初始化')
+          const id = typeof data === 'string' ? data : data?.id
+          const res = quickActionStore.remove(id)
+          trayController?.refreshMenu()
+          send('quickActionsChanged', res.actions)
+          return res
+        }
+        case 'quickActionTogglePin': {
+          if (!quickActionStore) throw Error('快捷动作存储未初始化')
+          const updated = quickActionStore.togglePin(data?.id, data?.pinned)
+          trayController?.refreshMenu()
+          send('quickActionsChanged', quickActionStore.list())
+          return updated
+        }
+        case 'quickActionRun':
+          if (!quickActionRunner) throw Error('快捷动作运行器未初始化')
+          supersedeSpeech()
+          activeLive()?.interrupt('superseded')
+          return quickActionRunner.trigger(data?.id, {
+            providedValues: data?.values || {},
+            clipboardText: data?.clipboardText || '',
+            voice: data?.voice === true,
+            source: data?.source || 'ui',
+          })
+        case 'quickActionSubmitForm':
+          if (!quickActionRunner) throw Error('快捷动作运行器未初始化')
+          return quickActionRunner.submitPendingForm(data)
+        case 'quickActionCancelPending':
+          return quickActionRunner ? quickActionRunner.cancelPending(data?.reason || 'ui-cancel') : { cancelled: false }
+        case 'quickActionReadClipboard':
+          if (!quickActionRunner) throw Error('快捷动作运行器未初始化')
+          return await quickActionRunner.readClipboardForPreview()
+        case 'quickActionResumePermission':
+          if (!quickActionRunner) throw Error('快捷动作运行器未初始化')
+          return quickActionRunner.resumeAfterPermissionRestore(data?.token)
+        case 'preferences': {
+          if (!preferences) throw Error('偏好存储未初始化')
+          const active = activeApplication()
+          const { action: prefAction, scope, app: targetApp, index, note, enabled, proposal, confirmed } = data || {}
+          if (prefAction === 'snapshot') {
+            return {
+              ...preferences.snapshot(active?.app ?? null),
+              binding: bindPreferences(preferences, activeApplication, {
+                getRecipient: currentPreferenceRecipient,
+                isSharingEnabled: () => Boolean(control && session.config.desktop && !trayController?.captureBlocked()),
+                matchAppPolicy,
+                getPolicyRules: () => appPolicyStore?.snapshot?.() ?? null,
+                includeStatus: true,
+                consumeSkipOnce: false,
+              }),
+            }
+          }
+          if (prefAction === 'add') preferences.add({ scope, app: targetApp || active?.app, note })
+          else if (prefAction === 'edit') preferences.update({ scope, app: targetApp || active?.app, index, note })
+          else if (prefAction === 'remove') preferences.remove({ scope, app: targetApp || active?.app, index })
+          else if (prefAction === 'clear') preferences.clear({ scope, app: targetApp || active?.app })
+          else if (prefAction === 'undo') preferences.undo()
+          else if (prefAction === 'skipOnce') preferences.setSkipOnce(enabled === true)
+          else if (prefAction === 'confirmProposal') {
+            preferences.applyProposal(proposal, {
+              confirmed: confirmed === true,
+              activeApp: active,
+              editedNote: note,
+              editedScope: scope,
+            })
+          } else if (prefAction === 'recover') preferences.recover()
+          else throw Error('未知的偏好操作')
+          const snap = preferences.snapshot(active?.app ?? null)
+          send('preferencesState', snap)
+          return snap
+        }
+        case 'capsuleMode':
+          if (!capsuleShell) return null
+          if (data === 'capsule') return capsuleShell.narrowToCapsule().state
+          if (data === 'panel') return capsuleShell.expandToPanel().state
+          if (data === 'tray') return capsuleShell.hideToTray('renderer-capsule-tray')
+          return capsuleShell.toggleCapsuleMode().state
+        case 'capsuleLayout':
+          if (!capsuleShell) return null
+          return capsuleShell.resizeForContent({
+            contentHeight: Number(data?.height) || 0,
+            popoverOpen: Boolean(data?.popoverOpen),
+            popoverHeight: Number(data?.popoverHeight) || 0,
+            width: Number(data?.width) || null,
+          })
+        case 'capsulePrefs':
+          if (!capsuleLayout) return null
+          return capsuleLayout.setPreferences(data)
+        case 'capsuleStatus':
+          return capsuleShell ? capsuleShell.getState() : null
+        case 'companionConfig':
+          return saveCompanionConfig(data)
+        case 'companionState':
+          return { config: companionConfig, placement: computeCurrentCompanionPlacement() }
+        case 'companionTogglePanel':
+          return capsuleShell ? capsuleShell.wake() : trayController?.reveal?.() ?? false
+        case 'companionClickThrough':
+          return saveCompanionConfig({ clickThrough: Boolean(data?.passThrough) })
+        case 'oneShotGuide': {
+          if (!oneShotGuide) throw Error('一次性引导未初始化')
+          const { action: gAction, goal, question, instruction, id, reason, entry, mode, language } = data || {}
+          const uiLang = language || (String(app.getLocale?.() || '').toLowerCase().startsWith('zh') ? 'zh' : 'en')
+          if (gAction === 'teachNext') return await oneShotGuide.teachNext({ goal, entry, language: uiLang })
+          if (gAction === 'resume') return await oneShotGuide.resume({ entry })
+          if (gAction === 'suggestWindow') return await oneShotGuide.askWindowSuggestions({ question, entry, language: uiLang })
+          if (gAction === 'fromSelection') return await oneShotGuide.startFromSelection({ instruction, entry, mode, language: uiLang })
+          if (gAction === 'chooseSuggestion') return await oneShotGuide.chooseSuggestion(id, { language: uiLang })
+          if (gAction === 'stop') return oneShotGuide.stop(reason || 'user_cancelled')
+          return oneShotGuide.getState()
+        }
+        case 'micState': {
+          const ev = data?.event
+          const run = Number.isInteger(data?.run) ? data.run : voiceRun
+          if (ev === 'opened') {
+            voiceReadiness.markMicOpened(run, {
+              deviceId: data?.deviceId,
+              label: data?.label,
+              muted: Boolean(data?.muted),
+              trackCount: Number.isInteger(data?.trackCount) ? data.trackCount : 1,
+            })
+          } else if (ev === 'muted') {
+            voiceReadiness.markTrackMuted(run, true)
+          } else if (ev === 'unmuted') {
+            voiceReadiness.markTrackMuted(run, false)
+          } else if (ev === 'reconnecting') {
+            voiceReadiness.markReconnecting(run, data?.reason || 'device-lost')
+            stableFinal.reset('device-lost')
+          } else if (ev === 'reconnected') {
+            voiceReadiness.markReconnected(run, {
+              deviceId: data?.deviceId,
+              label: data?.label,
+              muted: Boolean(data?.muted),
+              trackCount: Number.isInteger(data?.trackCount) ? data.trackCount : 1,
+            })
+          } else if (ev === 'disconnected' || ev === 'error') {
+            voiceReadiness.markDeviceDisconnected(run, data?.reason || data?.errorMessage || ev)
+            stableFinal.reset('device-lost')
+          }
+          return voiceReadiness.snapshot()
+        }
+        case 'documentTools': {
+          if (data?.action === 'close') {
+            documentTools?.cancelActive?.()
+            return { closed: true }
+          }
+          return await ensureDocumentTools().handleRequest(data)
+        }
+        case 'nativeOpsCapabilities':
+          return nativeOperationCapabilities()
+        case 'nativeOps': {
+          const owner = await confirmNativeOperation(data)
+          const deps = {
+            platform: process.platform,
+            control: owner,
+            matchAppPolicy,
+            getPolicy: () => appPolicyStore?.snapshot?.() ?? { revision: 0, rules: [] },
+            getPolicyRevision: () => appPolicyStore?.snapshot?.()?.revision ?? 0,
+            assertUnlocked: () => owner.assertUnlocked(),
+            signal: owner.abortController.signal,
+            allowedRoots: data?.files,
+          }
+          const expectedPolicyRevision = deps.getPolicyRevision()
+          const nativeAction = data?.action
+          if (nativeAction === 'fileDrop') {
+            return await performFileDrop(
+              {
+                ...data,
+                area: control.area,
+                panels: win && !win.isDestroyed() ? [win.getBounds()] : [],
+                protectedRects: session.task?.axContext?.protectedRects ?? [],
+                expectedPolicyRevision,
+              },
+              deps,
+            )
+          }
+          if (nativeAction === 'selectMenu') {
+            return await selectMenuItem({ ...data, expectedPolicyRevision }, deps)
+          }
+          if (nativeAction === 'navigatePopup') {
+            return await navigatePopupMenu({ ...data, expectedPolicyRevision }, deps)
+          }
+          if (nativeAction === 'openFileDialog') {
+            return await openFileViaDialog({ ...data, expectedPolicyRevision }, deps)
+          }
+          if (nativeAction === 'saveFileDialog') {
+            return await saveFileViaDialog(
+              { ...data, overwrite: data?.overwrite === 'confirmed' ? 'confirmed' : false, expectedPolicyRevision },
+              deps,
+            )
+          }
+          if (nativeAction === 'commitEdit') {
+            return await commitAndVerifyEdit({ ...data, expectedPolicyRevision }, deps)
+          }
+          if (nativeAction === 'verifyClose') {
+            return await verifyAfterWindowClose({ ...data, expectedPolicyRevision }, deps)
+          }
+          throw Error('不支持的原生文件操作')
+        }
+        case 'calendar': {
+          if (data?.action === 'close' || data?.action === 'cancel') {
+            endCalendarSession(data?.reason || 'closed')
+            return { status: 'cancelled' }
+          }
+          if (!calendarSession || data?.action === 'extract' || data?.action === 'preview') {
+            endCalendarSession('replaced')
+            const settings = session.config
+            const connection = config
+            calendarSession = createCalendarSession({
+              saveFile: createIcsSaveHandler({ dialog, win }),
+              allowed: () =>
+                !selecting &&
+                !trayController?.captureBlocked() &&
+                settings === session.config &&
+                connection === config,
+            })
+          }
+          return await calendarSession.request(data)
+        }
+        case 'setModelEffort': {
+          requestedEffort = typeof data?.requested === 'string' ? data.requested : 'auto'
+          session.config = { ...session.config, effort: requestedEffort }
+          const payload = { ...currentEffortResolution(), localDual: localDualScheduler?.snapshot?.() ?? null }
+          send('modelEffortChanged', payload)
+          return payload
+        }
+        case 'getModelEffortState':
+          return { ...currentEffortResolution(), localDual: localDualScheduler?.snapshot?.() ?? null }
+        case 'resetLocalDualHealth': {
+          localDualScheduler?.resetHealth?.()
+          const payload = { ...currentEffortResolution(), localDual: localDualScheduler?.snapshot?.() ?? null }
+          send('modelEffortChanged', payload)
+          return { ok: true, localDual: payload.localDual }
         }
         case 'trialRunScroll': {
           if (!control || control.closed || !session.config.desktop || session.config.dryRun || session.config.guide) {
@@ -3757,9 +5141,7 @@ function register() {
           const activeControl = control
           const capture = async (signal) => {
             if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted') return null
-            const frame = await snapshot(electron, activeControl, win, session.config.region, signal, false, {
-              overlay: overlayCaptureGuard,
-            })
+            const { frame } = await captureMaskedWithMeta(signal, false)
             return digest(frame)
           }
           return await runTrialScroll(session, activeControl, data, capture, async dy => {
@@ -3781,6 +5163,13 @@ function register() {
           break
         case 'stop':
           endWindowShare()
+          yieldController?.noteHardStop?.('user-stopped')
+          followUpRouter?.cancel?.('user-stopped', { pauseIfActive: false })
+          oneShotGuide?.stop?.('user-stopped')
+          quickActionRunner?.cancelPending?.('user-stopped')
+          endCalendarSession('user-stopped')
+          documentTools?.cancelActive?.()
+          isolatedWorkflow.stop('user-stopped')
           pendingPortal?.abort()
           controlNumbers.invalidate('stopped')
           stopLive('stop')
@@ -3913,11 +5302,13 @@ function register() {
           session.review(data.id, data.accept === true, { verifyInput: data.verifyInput === true })
           break
         case 'pause':
+          yieldController?.cancel?.('manual-pause')
           supersedeSpeech({ pause: true })
           activeLive()?.interrupt('paused')
           session.takeOver()
           break
         case 'resume':
+          yieldController?.cancel?.('manual-resume')
           supersedeSpeech()
           session.resume()
           break
@@ -3964,6 +5355,57 @@ if (!primaryInstance) app.quit()
 else app.whenReady().then(async () => {
   const userDataDir = app.getPath('userData')
   preferences = appPreferences(userDataDir)
+  loadCompanionConfig(userDataDir)
+  appPolicyStore = createAppPolicyStore({
+    directory: userDataDir,
+    platform: process.platform,
+    onChange: (change) => {
+      privacyGate.setPolicy(change.snapshot)
+      stateObserver?.setPolicyRevision?.(change.snapshot.revision, change.snapshot.corrupted ? 'unknown' : 'allow')
+      groundingReview.notifyChange('policy_revision_changed')
+      oneShotGuide?.scopeChanged?.('policy_revision_changed')
+      localAx.clear()
+      endWindowShare()
+      send('appPolicyChanged', { snapshot: change.snapshot })
+      send('privacyState', privacyStatusSnapshot())
+    },
+  })
+  privacyGate.setPolicy(appPolicyStore.snapshot())
+  identityResolver = createPlatformIdentityResolver({
+    platform: process.platform,
+    probeForeground: () => desktopWindowIdentity(focusToken()),
+    probePoint: (point) => {
+      if (!control) return null
+      if (process.platform === 'darwin') return desktopWindowIdentity(control.driver.windowOwnerAt?.(point))
+      const result = enumerateVisibleWindows({ sessionType: axSessionType() })
+      if (!result.ok) return null
+      const p = screen.dipToScreenPoint ? screen.dipToScreenPoint({ x: Math.round(point.x), y: Math.round(point.y) }) : {
+        x: Math.round(point.x * control.display.scaleFactor),
+        y: Math.round(point.y * control.display.scaleFactor),
+      }
+      return result.windows.find(({ bounds: r }) =>
+        p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.y < r.y + r.height) ?? null
+    },
+  })
+  actionPolicyGuard = createActionPolicyGuard({
+    store: appPolicyStore,
+    resolveFocus: () => identityResolver.resolveFocus(),
+    resolvePoint: (pt) => identityResolver.resolvePoint(pt),
+    resolveTarget: (t) => identityResolver.resolveWindow(t),
+    resolveBackgroundTarget: (t) => identityResolver.resolveWindow(t),
+    resolveHandle: (h) => identityResolver.resolveWindow(h),
+    onRevoke: () => {
+      yieldController?.noteHardStop?.('policy-revoked')
+      if (session.task) session.stop('应用隐私规则已变更，旧审批已撤销', 'policy-revoked')
+      control?.release()
+      notesSearch?.abort()
+      selection?.close()
+      arranging?.abort()
+      workflowRunner?.cancelPendingParams()
+      isolatedWorkflow.stop('policy-revoked')
+      bridge?.abortDesktop('应用隐私规则已变更，旧审批已撤销')
+    },
+  })
   setCodexUserDataDir(userDataDir)
   codexBootstrap = createCodexBootstrapController({ userDataDir })
   const storage = { safeStorage: electron.safeStorage, directory: userDataDir }
@@ -4018,6 +5460,42 @@ else app.whenReady().then(async () => {
     },
     compareEvidence,
     onEvent: (op, value) => send(op, value),
+  })
+  quickActionStore = createQuickActionStore({
+    directory: userDataDir,
+    platform: process.platform,
+  })
+  quickActionRunner = createQuickActionRunner({
+    store: quickActionStore,
+    session,
+    workflowRunner,
+    workflowStore,
+    getTrayController: () => trayController,
+    readClipboard: () => electron.clipboard.readText(),
+    getConfig: () => session.config,
+    isBusy: () => Boolean(session.task),
+    isFollowUp: (text) => session.isFollowUp(text),
+    checkPermissions: (act) => {
+      const needsDesktop =
+        act.scope === 'desktop' ||
+        act.requiresDesktop === true ||
+        (act.kind === 'workflow' && workflowStore?.get(act.workflowId)?.scope === 'desktop')
+      if (needsDesktop && (!control || !session.config.desktop)) {
+        return {
+          ok: false,
+          reason: 'desktop_permission_required',
+          missing: ['desktop_control'],
+          message: `执行「${act.name}」前请先恢复桌面共享与控制权限。`,
+        }
+      }
+      return { ok: true }
+    },
+    requestPermissionRestore: (detail) => send('quickActionNeedsPermission', detail),
+    submitTemplate: (prompt, meta) =>
+      session.submit(prompt, { voice: meta.voice, displayGoal: meta.displayGoal, historyLabel: meta.historyLabel }),
+    onFillComposer: (text, act) => send('quickActionFillComposer', { text, action: act }),
+    onHistory: (entry) => send('quickActionHistory', entry),
+    onEvent: (name, payload) => send(name, payload),
   })
   updater = createUpdater({
     currentVersion: app.getVersion(),
@@ -4093,9 +5571,142 @@ else app.whenReady().then(async () => {
       onEmergencyStop: () => triggerEmergencyStop('tray-emergency-stop'),
       onStatusChange: (status) => send('trayStatus', status),
       onQuit: () => app.quit(),
+      getPinnedQuickActions: () => (quickActionStore ? quickActionStore.listPinned() : []),
+      onTriggerQuickAction: (actionId) => quickActionRunner?.trigger(actionId, { fromTray: true, source: 'tray' }),
+      onCancelPendingQuickAction: (reason) => quickActionRunner?.cancelPending(reason),
     },
   })
+  capsuleLayout = createCapsuleLayoutManager({
+    screen,
+    directory: userDataDir,
+    platform: process.platform,
+  })
+  capsuleShell = createCapsuleShellController({
+    layoutManager: capsuleLayout,
+    trayController,
+    getWindow: () => win,
+    getControlDisplay: () => control?.display ?? null,
+    isSelecting: () => !!selecting,
+    platform: process.platform,
+    onModeChange: (state) => {
+      send('capsuleState', state)
+      trayController?.refreshMenu()
+    },
+    onLayoutApplied: () => refreshPanelOrder(),
+  })
+  oneShotGuide = createOneShotGuide({
+    getScope: () => {
+      const owner = control
+      const id = owner ? focusToken() : null
+      const appName = id != null ? owner?.driver?.focusName?.(id)?.trim() || '' : ''
+      const snap = appPolicyStore?.snapshot?.() ?? { revision: 0, rules: [] }
+      const identity = id != null ? resolveIdentityForPid(owner?.driver?.focusPid?.(id) ?? null, id) : null
+      const policyDecision =
+        snap.rules.length > 0 && identity ? matchAppPolicy(snap, identity) : snap.corrupted ? 'unknown' : 'allow'
+      return {
+        authorized: Boolean(owner && !owner.closed),
+        captureBlocked: Boolean(trayController?.captureBlocked() || selecting || sharedLive),
+        revoked: Boolean(!owner || owner.closed),
+        policy: policyDecision,
+        scopeId: owner ? String(owner.display?.id ?? 'primary') : null,
+        revision: snap.revision ?? 0,
+        appId: id != null ? String(owner.driver.focusPid?.(id) ?? id) : null,
+        appName,
+        windowId: id != null ? String(id) : null,
+        region: owner?.area ?? null,
+        hasSelection: canDictate(),
+      }
+    },
+    observe: (signal) => walkthroughEngine.observe(signal),
+    inspect: (ctx, obs, signal) => walkthroughEngine.inspect(ctx, obs, signal),
+    overlay: (a) => (control ? mark(a) : send('walkthroughMark', a)),
+    movePanel: (a, signal) => (control ? control.dodgePanelFor(a, signal) : undefined),
+    suggestWindow: async ({ prompt, question, observation }, signal) => {
+      const provider = selectModel(config, session.config.modelSlot)
+      const planner = nativePlanner(session.config.modelSlot, provider)
+      return planner(
+        {
+          goal: question ? `${prompt}\nUser question: ${question}` : prompt,
+          config: { ...session.config, guide: true, desktop: false },
+          history: [],
+          memory: [],
+          rounds: 1,
+        },
+        observation.frame,
+        signal,
+      )
+    },
+    bindSelection: () =>
+      bindInsertion(
+        () => {
+          if (!canDictate() || !control) throw Error('当前无可用选区')
+          control.assertDisplay()
+          control.assertUnlocked()
+          return { pid: control.driver.foreground(), area: control.area, panel: win.getBounds() }
+        },
+        undefined,
+        true,
+      ),
+    suggestSelection: (req, signal) => {
+      const provider = selectModel(config, session.config.modelSlot)
+      return createSelectionSuggester(provider)(req, signal)
+    },
+    getControlState: () => ({
+      activeControl: Boolean(control && !session.config.guide && !session.config.dryRun),
+      guide: Boolean(session.config.guide),
+    }),
+    onStateChange: (guideState) => {
+      send('oneShotGuideState', guideState)
+      trayController?.refreshMenu()
+    },
+  })
+  trayController.registerMenuContributor?.('shell', ({ en }) => [
+    {
+      id: 'shell:toggleCapsule',
+      label:
+        capsuleShell.getState().mode === 'capsule'
+          ? en
+            ? 'Expand full panel'
+            : '展开完整面板'
+          : en
+            ? 'Narrow to capsule'
+            : '收窄为极简胶囊',
+      click: () => capsuleShell.toggleCapsuleMode({ reason: 'tray-menu-toggle-capsule' }),
+    },
+  ])
+  trayController.registerMenuContributor?.('companion', ({ en }) =>
+    companionTrayItems({
+      enabled: Boolean(companionConfig.enabled),
+      clickThrough: Boolean(companionConfig.clickThrough),
+      lang: en ? 'en' : 'zh',
+      onToggleEnabled: (enabled) => saveCompanionConfig({ enabled }),
+      onToggleClickThrough: (clickThrough) => saveCompanionConfig({ clickThrough }),
+      onOpenPreview: () => {
+        capsuleShell.wake()
+        send('companionOpenPreview', { fromTray: true })
+      },
+    }),
+  )
+  trayController.registerMenuContributor?.('suggestions', ({ en }) =>
+    oneShotGuide.trayItems({ language: en ? 'en' : 'zh' }),
+  )
+  let dragSnapTimer = null
+  win.on('moved', () => {
+    if (!control && !standby) return
+    if (capsuleShell?.getState().mode !== 'capsule') return
+    clearTimeout(dragSnapTimer)
+    dragSnapTimer = setTimeout(() => {
+      if (win && !win.isDestroyed()) capsuleShell.handleUserDragEnd(win.getBounds())
+    }, 120)
+  })
   function triggerEmergencyStop(reason = 'emergency-stop') {
+    yieldController?.noteHardStop?.(reason)
+    followUpRouter?.cancel?.(reason, { pauseIfActive: false })
+    oneShotGuide?.stop?.(reason)
+    quickActionRunner?.cancelPending?.(reason)
+    endCalendarSession(reason)
+    documentTools?.cancelActive?.()
+    isolatedWorkflow.stop(reason)
     controlNumbers.invalidate('stopped')
     pendingPortal?.abort()
     void globalPttController?.cancel(reason)
@@ -4108,13 +5719,13 @@ else app.whenReady().then(async () => {
     if (!win || win.isDestroyed() || selecting || recordingShortcuts) return
     if (win.isVisible() && !trayController.isHidden()) {
       if (process.platform === 'darwin' || trayController.status().trayEnabled) {
-        trayController.hideToTray('shortcut-toggle')
+        capsuleShell.hideToTray('shortcut-toggle')
       } else {
         closeSession()
         if (win.isVisible()) win.hide()
       }
     } else {
-      trayController.reveal()
+      capsuleShell.wake()
     }
   }
   const registered = registerShortcuts(globalShortcut, process.platform, {
@@ -4235,55 +5846,76 @@ else app.whenReady().then(async () => {
   })
   win.on('hide', () => {
     if (recordingShortcuts) setShortcutRecording(false)
+    wakeWarmup.suspend()
     voiceTest.stop(undefined, { cancelled: true })
     stopSpeaking('window-hide')
     if (!mic) speech.close()
   })
   win.on('minimize', () => {
+    wakeWarmup.suspend()
     voiceTest.stop(undefined, { cancelled: true })
     stopSpeaking('window-minimize')
     if (!mic) speech.close()
   })
   win.on('show', () => {
     refreshPanelOrder()
-    if (standby || control || practiceReady) warmSpeech()
+    void wakeWarmup.wake()
   })
   win.on('restore', () => {
     refreshPanelOrder()
-    if (standby || control || practiceReady) warmSpeech()
+    void wakeWarmup.wake()
   })
-  app.on('activate', () => trayController.reveal())
+  app.on('activate', () => capsuleShell?.wake?.() ?? trayController.reveal())
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) {
     screen.on(event, (_event, _display, metrics) => {
       send('displays', listDisplays(screen))
       // The menu bar and Dock can change the work area without changing capture coordinates.
-      if (metrics?.length === 1 && metrics[0] === 'workArea') return
+      if (metrics?.length === 1 && metrics[0] === 'workArea') {
+        if (!control) capsuleShell?.handleDisplayChange?.()
+        return
+      }
       const wayland = process.platform === 'linux' && isWaylandSession()
       const removed = event === 'display-removed' ? _display : null
       if (selecting && !(wayland && waylandTargetUnchanged(selecting.targetDisplay, removed))) selecting.destroy()
       const target = pendingPortal?.targetDisplay ?? control?.display
       if (wayland && waylandTargetUnchanged(target, removed)) return
       exitDesktopForDisplay('显示器已变化，已退出桌面控制，请重新选择屏幕')
+      capsuleShell?.handleDisplayChange?.()
     })
   }
   electron.powerMonitor.on('suspend', () => {
     trayController.handlePowerSuspend()
+    screenLocked = true
+    wakeWarmup.suspend()
+    yieldController?.noteHardStop?.('power-suspend')
+    oneShotGuide?.notifyActivity?.({ type: 'locked' })
     void globalPttController?.handleSystemEvent('power-suspend')
   })
   electron.powerMonitor.on('lock-screen', () => {
+    screenLocked = true
+    wakeWarmup.suspend()
+    yieldController?.noteHardStop?.('screen-locked')
+    oneShotGuide?.notifyActivity?.({ type: 'locked' })
     trayController.handlePowerSuspend('lock')
     void globalPttController?.handleSystemEvent('screen-locked')
   })
   electron.powerMonitor.on('resume', () => {
+    screenLocked = false
     trayController.handlePowerResume()
+    void wakeWarmup.wake()
   })
   electron.powerMonitor.on('unlock-screen', () => {
+    screenLocked = false
     trayController.handlePowerResume('lock')
   })
-  electron.powerMonitor.on('resume', () => {
-    if (standby || control || practiceReady) warmSpeech()
-  })
+  const hasLegacyHttpEnv = Boolean(
+    String(process.env.SKYDIVE_MCP_PORT ?? '').trim() &&
+      String(process.env.SKYDIVE_MCP_TOKEN ?? '').trim() &&
+      !isPrivateIpcEnv(process.env) && !explicitSocketFromEnv(process.env),
+  )
   bridge = createBridgeController({
+    transport: hasLegacyHttpEnv ? 'http' : 'ipc',
+    startPrivate: startPrivateBridge,
     onRevoke: cancelExternalMcpTask,
     handlers: {
       status: () => ({
@@ -4298,13 +5930,12 @@ else app.whenReady().then(async () => {
         localOcr: Boolean(session.config.localOcr),
         phase: session.state.phase,
         pid: process.pid,
+        privacy: bridgePrivacy.status(),
       }),
       observe: (signal) => {
         if (!control) throw Error('请先开启桌面控制或桌面标注')
         control.assertDisplay()
-        return snapshot(electron, control, win, session.config.region, signal, false, {
-          overlay: overlayCaptureGuard,
-        })
+        return bridgePrivacy.observe(signal)
       },
       annotate: (a) => {
         if (!control || !overlay || overlay.isDestroyed()) throw Error('请先开启桌面控制或桌面标注')
@@ -4340,6 +5971,7 @@ else app.whenReady().then(async () => {
   updater.startSchedule()
 })
 app.on('before-quit', () => {
+  wakeWarmup.suspend()
   trayController?.markQuitting()
 })
 app.on('window-all-closed', () => app.quit())
@@ -4351,6 +5983,12 @@ app.on('will-quit', () => {
   void globalPttController?.dispose()
   shortcutManager?.unregisterAll()
   dispose()
+  yieldController?.dispose?.()
+  oneShotGuide?.dispose?.()
+  documentTools?.dispose?.()
+  wakeWarmup.dispose()
+  modelPool.close()
+  isolatedWorkflow.dispose?.()
   tts.dispose()
   updater?.dispose()
   bridge?.disposeSync()

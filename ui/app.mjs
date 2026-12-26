@@ -1,4 +1,5 @@
 import { installStudio } from './studio.mjs'
+import { computeComposerState } from './composer-status.mjs'
 import { codexEffortFor, DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from '../src/openai-models.mjs'
 import { inspectApiKey, isLoopbackUrl, providerHost, requiresProviderConfirmation } from '../src/key-detect.mjs'
 import { downloadPoster } from './poster-file.mjs'
@@ -49,8 +50,31 @@ import {
   syncDisplayOptions,
 } from './launch.mjs'
 import { LiveAudioPlayer } from './live-audio.mjs'
-import { openMic, endMic, listMicrophones } from './media.mjs'
+import { openMic, endMic, listMicrophones, watchMicrophones, mountMicStatus } from './media.mjs'
 import { createPttController } from './ptt.mjs'
+import { mountYieldNotice } from '../src/yield-policy.mjs'
+import { extractCalendarDrafts, buildIcs } from '../src/calendar-draft.mjs'
+import { mountAppPolicy } from './app-policy.mjs'
+import { openCalendarPreview } from './calendar-preview.mjs'
+import { mountCapsule } from './capsule.mjs'
+import {
+  createSkinStore,
+  mountCompanion,
+  mountCompanionPreview,
+  resolveCompanionState,
+} from './companion.mjs'
+import { mountDocumentTools, openDocumentToolsDialog } from './document-tools.mjs'
+import { mountModelEffort } from './model-effort.mjs'
+import { mountOneShotGuide } from './one-shot-guide.mjs'
+import { mountPreferences } from './preferences.mjs'
+import { mountProgressBubble } from './progress-bubble.mjs'
+import {
+  createBrowserQuickActionStorage,
+  mountQuickActionFillCard,
+  mountQuickActionsCapsule,
+  mountQuickActionsPanel,
+} from './quick-actions.mjs'
+import { createSkyCallbacks, mountSetupJourney } from './setup-journey.mjs'
 import {
   SHORTCUT_SLOTS,
   VISIBLE_SHORTCUT_SLOTS,
@@ -78,6 +102,7 @@ let caps = {},
   region = null,
   selectedDisplayId = null,
   settingsOpen = false,
+  activeSettingsTab = 'general',
   workflowsOpen = false,
   workflows = [],
   canSaveLastWorkflow = false,
@@ -130,6 +155,7 @@ let acting,
   micListRun = 0,
   voiceReady = false,
   retryHint = '',
+  partialTranscript = '',
   compactVoice = false,
   axReservedHeight = 0,
   axReservedWidth = 0,
@@ -154,6 +180,53 @@ let acting,
   blockedAudioTurn = '',
   mcpBridgeState = null,
   mcpBridgeBusy = false,
+  shellMode = 'panel',
+  lastRenderedState = { phase: 'idle' },
+  lastPreferencesSnapshot = null,
+  privacyState = { paused: false, reason: null, revision: 0, scope: null },
+  yieldActive = false,
+  pendingQuickActionPerm = null,
+  activeDocToolsDialog = null,
+  activeCalendarDialog = null,
+  yieldNotice = null,
+  progressBubble = null,
+  capsuleShellUi = null,
+  qaCapsuleUi = null,
+  qaFillCardUi = null,
+  qaPanelUi = null,
+  prefsPanelUi = null,
+  prefsProposalUi = null,
+  appPolicyUi = null,
+  companionUi = null,
+  companionPreviewUi = null,
+  oneShotGuideUi = null,
+  micStatusUi = null,
+  docToolsUi = null,
+  setupJourneyUi = null,
+  modelEffortUi = null,
+  disposeMicWatch = null,
+  browserQuickActions = null,
+  cachedQuickActions = [],
+  offlinePrefsState = {
+    global: [
+      pick('Always confirm before clicking external links.', '点击外部链接前先询问确认。', 'Confirmar siempre antes de abrir enlaces externos.'),
+    ],
+    apps: {
+      'Practice Canvas': [
+        pick('Keep poster titles concise.', '海报标题保持简短。', 'Mantener títulos breves en el póster.'),
+      ],
+    },
+    activeApp: 'Practice Canvas',
+    skipOnce: false,
+    canUndo: false,
+    binding: {
+      app: 'Practice Canvas',
+      notes: [pick('Keep poster titles concise.', '海报标题保持简短。', 'Mantener títulos breves en el póster.')],
+      globalNotes: [pick('Always confirm before clicking external links.', '点击外部链接前先询问确认。', 'Confirmar siempre antes de abrir enlaces externos.')],
+      recipient: pick('Local offline practice', '本机离线练习', 'Práctica local sin conexión'),
+      skipOnce: false,
+    },
+  },
   hideTimer,
   countdownTimer
 const liveAudio = new LiveAudioPlayer(undefined, {
@@ -424,31 +497,109 @@ function refresh() {
     $('voiceStage').textContent = t('正在规划…')
     $('voiceStage').hidden = !!field.value
   } else if (field.value) $('voiceStage').hidden = true
-  field.placeholder = retryHint || t(
-    globalPttState === 'holding'
-      ? '全局按住说话中…'
-      : globalPttState === 'committing'
-        ? '处理语音…'
-        : pttState === 'holding'
-          ? '按住说话中…'
-          : pttState === 'committing'
-            ? '处理语音…'
-            : micOn
-              ? voiceReady
-                ? '正在聆听…'
-                : '正在准备语音…'
-              : active
-                ? $('pausedLabel').hidden
-                  ? '输入新的指令以调整…'
-                  : '询问进度或原因…'
-                : cfg.desktop && cfg.mode === 'local' && cfg.guide
-                  ? '试试“圈出 500,500 中心”'
-                  : native
-                    ? '说出或输入你想做的事…'
-                    : en
-                      ? 'Type a command…'
-                      : '输入你想做的事…',
+  const composer = computeComposerState({
+    globalPttState,
+    pttState,
+    micOn,
+    voiceReady,
+    ttsSpeaking: ttsState.speaking,
+    active,
+    paused: !$('pausedLabel').hidden,
+    desktop: cfg.desktop,
+    mode: cfg.mode,
+    guide: cfg.guide,
+    native,
+    en,
+    retryHint,
+    partialTranscript,
+    draftValue: field.value,
+  })
+  field.placeholder = t(composer.placeholderKey)
+  field.dataset.status = composer.status
+  field.dataset.hasDraft = String(composer.hasDraft)
+  const liveTranscriptEl = $('voiceTranscript')
+  if (liveTranscriptEl) {
+    const liveText = composer.liveTextRaw || (composer.liveTextKey ? t(composer.liveTextKey) : '')
+    liveTranscriptEl.textContent = liveText
+    liveTranscriptEl.dataset.kind = composer.liveKind
+    liveTranscriptEl.hidden = !liveText || (composer.liveKind === 'status' && composer.hasDraft)
+  }
+  syncCapsuleAndCompanion()
+}
+
+function renderIsolatedApproval(approval) {
+  const card = $('backgroundApprovalCard')
+  if (!card) return
+  if (!approval) {
+    card.hidden = true
+    card.replaceChildren()
+    return
+  }
+  card.hidden = false
+  card.replaceChildren()
+  const rows = [
+    [pick('Workflow', '工作流', 'Flujo'), approval.workflow || ''],
+    [pick('Backend', '后台通道', 'Canal'), approval.backend || ''],
+    [
+      pick('Step', '步骤', 'Paso'),
+      approval.totalSteps ? `${approval.stepIndex || 1} / ${approval.totalSteps} · ${approval.label || ''}` : approval.label || '',
+    ],
+    [pick('Scope', '范围', 'Alcance'), approval.scopeSummary || approval.preview || ''],
+  ]
+  for (const [label, value] of rows) {
+    if (!value) continue
+    const row = document.createElement('div')
+    row.className = 'bgRow'
+    const key = document.createElement('span')
+    key.className = 'bgKey'
+    key.textContent = label
+    const val = document.createElement('span')
+    val.className = 'bgVal'
+    val.textContent = String(value)
+    row.append(key, val)
+    card.append(row)
+  }
+}
+
+function renderIsolatedResult(result) {
+  const card = $('backgroundResultCard')
+  if (!card) return
+  if (!result) {
+    card.hidden = true
+    card.replaceChildren()
+    return
+  }
+  card.hidden = false
+  card.replaceChildren()
+  const head = document.createElement('div')
+  head.className = 'bgResultHead'
+  const outcomeLabel = String(result.outcome || 'unknown')
+  const isolationLabel = String(result.isolation || 'unknown')
+  head.textContent = pick(
+    `Isolated workflow · Outcome: ${outcomeLabel} · Isolation: ${isolationLabel}`,
+    `隔离工作流 · 结果：${outcomeLabel} · 隔离：${isolationLabel}`,
+    `Flujo aislado · Resultado: ${outcomeLabel} · Aislamiento: ${isolationLabel}`,
   )
+  card.append(head)
+  if (result.outcome === 'verified' && result.isolation === 'lost') {
+    const warn = document.createElement('div')
+    warn.className = 'bgRow'
+    warn.textContent = pick(
+      'Action succeeded, but foreground focus isolation was lost (not counted as safe background execution).',
+      '动作已生效，但失去前台焦点隔离（不计为安全后台执行）。',
+      'La acción se completó, pero se perdió el aislamiento del foco (no cuenta como ejecución segura en segundo plano).',
+    )
+    card.append(warn)
+  }
+  const detailParts = [result.category, result.reason].filter(Boolean)
+  if (result.effect?.saveEvents != null) detailParts.push(`saveEvents=${result.effect.saveEvents}`)
+  if (result.effect?.draft) detailParts.push(String(result.effect.draft))
+  if (detailParts.length) {
+    const info = document.createElement('div')
+    info.className = 'bgRow'
+    info.textContent = detailParts.join(' · ')
+    card.append(info)
+  }
 }
 
 function renderBackgroundApproval(approval) {
@@ -549,6 +700,7 @@ function renderBackgroundResult(result) {
 }
 
 function render(state) {
+  lastRenderedState = state || { phase: 'idle' }
   clearTimeout(hideTimer)
   clearInterval(countdownTimer)
   countdownTimer = null
@@ -567,10 +719,20 @@ function render(state) {
     if (!compactVoice) $('dock').style.minHeight = $('dock').offsetHeight + 'px'
     compactVoice = true
   } else if (compactVoice) clearVoiceHints()
-  showReport(state.report)
+  showReport(state.report, { preserveOpen: ['thinking', 'running', 'review', 'paused'].includes(phase) })
+  const showRichProgress = Boolean(
+    !state.followUp && (state.progress || state.report?.steps?.length),
+  )
+  if ($('progressHost')) $('progressHost').hidden = !showRichProgress
+  if (showRichProgress) progressBubble?.update(state)
   const prefs = state.preferences
   $('activePreferences').hidden = !prefs
-  $('activePreferences').textContent = prefs ? [prefs.app, ...prefs.notes].join(' · ') : ''
+  $('activePreferences').textContent = prefs
+    ? [prefs.app, ...(prefs.notes || []), ...(prefs.globalNotes || []), prefs.recipient ? `→ ${prefs.recipient}` : '']
+        .filter(Boolean)
+        .join(' · ')
+    : ''
+  if ($('activePrefsBar')) $('activePrefsBar').hidden = !prefs
   const review = phase === 'review'
   // The launch pane hides the dock. Keep the same review details, IDs and
   // approval handlers in view while a trial command awaits a decision.
@@ -581,9 +743,35 @@ function render(state) {
     $('panel').before(feedback)
   }
   if (review || phase === 'error') clearVoiceHints()
+  if (phase === 'paused' && state.runningTaskTitle) {
+    feedback.dataset.runningGoal = state.runningTaskTitle
+    $('pausedLabel').title = state.runningTaskTitle
+  } else {
+    delete feedback.dataset.runningGoal
+    $('pausedLabel').title = ''
+    if ($('followUpBanner')) $('followUpBanner').hidden = true
+  }
+  if ($('stallNotice')) {
+    if (state.stall && (state.stall.blocker || state.stall.suggestion || state.stall.locatingSuggestion)) {
+      const parts = [state.stall.blocker, state.stall.suggestion, state.stall.locatingSuggestion].filter(Boolean)
+      $('stallNotice').textContent = parts.map((p) => t(p)).join(' · ')
+      $('stallNotice').hidden = false
+    } else {
+      $('stallNotice').hidden = true
+      $('stallNotice').textContent = ''
+    }
+  }
   $('feedback').dataset.phase = isLivePaused() && ['idle', 'done'].includes(phase) ? 'paused' : phase
   $('feedback').dataset.walkthrough = state.walkthrough?.status || ''
-  $('feedback').hidden = compactVoice || (!state.text && !state.backgroundResult && !isLivePaused())
+  $('feedback').hidden =
+    compactVoice ||
+    (!state.text &&
+      !state.backgroundResult &&
+      !state.isolatedResult &&
+      !state.progress &&
+      !state.stall &&
+      !yieldActive &&
+      !isLivePaused())
   if (state.text) {
     const wt = state.walkthrough
     let prefix = ''
@@ -637,11 +825,13 @@ function render(state) {
   badge.hidden = !state.approvedApp
   badge.textContent = state.approvedApp ? t('已允许连续输入') + ' · ' + state.approvedApp : ''
   badge.title = badge.textContent
-  renderBackgroundResult(state.backgroundResult || null)
+  if (state.isolatedResult) renderIsolatedResult(state.isolatedResult)
+  else renderBackgroundResult(state.backgroundResult || null)
   $('review').hidden = !review
   $('messageRecipient').hidden = !review || !state.messageReview
   if ($('messageRecipient').hidden) $('messageRecipient').textContent = ''
-  renderBackgroundApproval(review ? state.backgroundApproval || null : null)
+  if (review && state.isolatedApproval) renderIsolatedApproval(state.isolatedApproval)
+  else renderBackgroundApproval(review ? state.backgroundApproval || null : null)
   const canRevise = phase === 'paused' && state.canRevise === true
   if (!liveRevision && !$('revise').hidden && !canRevise && field.value === revisionPrefix) field.value = ''
   $('revise').hidden = !canRevise
@@ -731,7 +921,11 @@ function render(state) {
       tick()
       countdownTimer = setInterval(tick, 100)
     } else {
-      $('why').textContent = t(state.review || '请检查执行目标和内容。')
+      const baseWhy = t(state.review || '请检查执行目标和内容。')
+      $('why').textContent =
+        state.aligned?.revokesPriorApproval === true
+          ? `${t('已对齐目标，原落点审批已撤销，请重新确认。')} ${baseWhy}`
+          : baseWhy
     }
     if (reviewId !== state.id) {
       $('why').scrollTop = 0
@@ -749,7 +943,10 @@ function render(state) {
 }
 
 function report(e) {
-  render({ phase: 'error', text: e.message || String(e) })
+  if (e?.code === 'privacy_pause') {
+    refreshPrivacyStatus({ ...privacyState, paused: true, reason: e.message || e.reason || privacyState.reason })
+  }
+  render({ phase: 'error', text: e?.message || String(e) })
 }
 
 function modeChoice(settings) {
@@ -884,7 +1081,7 @@ function reserveAxDock() {
   status.textContent = pick('Review  ·  Click (500, 500)', '请确认  ·  点击 (500, 500)', 'Revisar  ·  Clic (500, 500)')
   recipient.textContent = t('收件人') + ' · Sample'
   why.textContent = t('检测到发送、删除、支付、发布或授权类操作，需要你明确确认。')
-  const fbHeight = Math.ceil(feedback.getBoundingClientRect().height)
+  const fbHeight = Math.floor(feedback.getBoundingClientRect().height)
   const dockHeight = Math.ceil(dock.getBoundingClientRect().height)
   const dockWidth = Math.ceil(dock.getBoundingClientRect().width)
   feedback.hidden = prev.fbHidden
@@ -1261,10 +1458,31 @@ function showSettings(desktop = cfg.desktop) {
   $('pointAndSpeak').checked = !cfg.localAx || cfg.guide || cfg.pointAndSpeak !== false
   $('axTree').checked = cfg.axTree === true && desktop === cfg.desktop
   $('backgroundBrowser').checked = cfg.backgroundBrowser === true
+  if ($('autoResumeOnYield')) $('autoResumeOnYield').checked = cfg.autoResumeOnYield === true
+  if ($('stateObserver')) $('stateObserver').checked = cfg.stateObserver === true
+  if ($('observerLocalProvider')) $('observerLocalProvider').value = cfg.observerLocalProvider || ''
+  if ($('observerLocalModel')) $('observerLocalModel').value = cfg.observerLocalModel || ''
+  if ($('experimentalAlignmentMode')) {
+    $('experimentalAlignmentMode').value = ['baseline_veto', 'snap_point', 'snap_bbox'].includes(cfg.experimentalAlignmentMode)
+      ? cfg.experimentalAlignmentMode
+      : 'baseline_veto'
+  }
+  syncObserverLocalRows()
+  setSettingsTab(activeSettingsTab)
   notice()
   $('closeSettings').focus({ preventScroll: true })
   if (caps.platform === 'darwin') launch?.permissions()
   refreshMicDevices()
+  if (native) {
+    void appPolicyUi?.refresh?.()
+    void refreshUpdateSources()
+    void call('preferences', { action: 'snapshot' })
+      .then((snap) => syncPreferencesUi(snap))
+      .catch(() => {})
+    void call('getModelEffortState')
+      .then((st) => modelEffortUi?.update?.(st))
+      .catch(() => {})
+  }
 }
 function closeSettings(restoreFocus = false) {
   if (native && $('localGuide')?.dataset.busy) void call('cancelLocalGuide')
@@ -1661,6 +1879,7 @@ async function submit(value) {
     return
   }
   retryHint = ''
+  partialTranscript = ''
   field.value = ''
   const shrunk = native && cfg.desktop && (settingsOpen || workflowsOpen)
   closeSettings()
@@ -1676,8 +1895,15 @@ function clearVoiceHints() {
     compactVoice = false
     $('dock').style.minHeight = axReservedHeight ? axReservedHeight + 'px' : ''
   }
+  partialTranscript = ''
   $('voiceStage').hidden = true
   $('voiceStage').textContent = ''
+  const liveTranscriptEl = $('voiceTranscript')
+  if (liveTranscriptEl && liveTranscriptEl.dataset.kind === 'partial') {
+    liveTranscriptEl.hidden = true
+    liveTranscriptEl.textContent = ''
+    liveTranscriptEl.dataset.kind = ''
+  }
   ink($('ink'), { name: 'clearPreview' })
 }
 
@@ -1711,6 +1937,7 @@ async function refreshMicDevices() {
 
 function openSpeechSetup() {
   if (!settingsOpen) showSettings()
+  ensureSettingsTabFor($('voiceBox'))
   $('voiceBox').scrollIntoView({ block: 'center' })
   if (!$('downloadVoice').hidden) $('downloadVoice').focus()
 }
@@ -1804,11 +2031,19 @@ async function listen() {
       rate &&
       (await openMic(rate, {
         deviceId: micDeviceId,
+        readinessTimeoutMs: 4000,
+        autoReconnect: !inStudio ? { maxAttempts: 3, retryDelayMs: 300, fallbackToDefault: true } : false,
         onFallback() {
           micDeviceId = ''
           saveMicDeviceId('')
           $('micDevice').value = ''
         },
+        onReady: (h) => void call('micState', { event: 'opened', ...h, trackCount: 1 }).catch(() => {}),
+        onMuted: (h) => void call('micState', { event: 'muted', ...h }).catch(() => {}),
+        onUnmuted: (h) => void call('micState', { event: 'unmuted', ...h }).catch(() => {}),
+        onReconnecting: (h) => void call('micState', { event: 'reconnecting', ...h }).catch(() => {}),
+        onReconnected: (h) => void call('micState', { event: 'reconnected', ...h, trackCount: 1 }).catch(() => {}),
+        onStateChange: (h) => updateMicStatusUi({ ...h, continuous: Boolean(cfg.continuous) }),
       }))
     ) {
       if (settingsOpen || studio.active !== inStudio) {
@@ -2027,9 +2262,13 @@ function event(op, data) {
     case 'transcript':
       if (data.final) clearVoiceHints()
       if (micOn || data.ptt) {
-        retryHint = data.final && data.hint && data.text ? t(data.text) : ''
-        if (data.final) refresh()
-        else field.placeholder = data.text
+        if (data.final) {
+          partialTranscript = ''
+          retryHint = data.hint && data.text ? t(data.text) : ''
+        } else {
+          partialTranscript = data.text || ''
+        }
+        refresh()
       }
       break
     case 'voiceStage': {
@@ -2152,6 +2391,105 @@ function event(op, data) {
     case 'workflowParamsNeeded':
       openWorkflowParamPrompt(data)
       break
+    case 'yieldState':
+      yieldActive = Boolean(data && data.status && data.status !== 'idle')
+      yieldNotice?.update(data, { lang })
+      if (yieldActive) $('feedback').hidden = false
+      break
+    case 'followUpManual': {
+      const banner = $('followUpBanner')
+      if (banner) {
+        const goalText = data?.runningTaskTitle ? `「${data.runningTaskTitle}」` : ''
+        banner.textContent = pick(
+          `Voice follow-up needs your choice${goalText ? ' for ' + goalText : ''}. Use Revise, Resume, or Stop below.`,
+          `请确认刚才的语音改口或继续指令${goalText}：可点击下方「修改任务」「继续执行」或「停止」。`,
+          `Confirma tu ajuste de voz${goalText ? ' para ' + goalText : ''}: usa Modificar, Reanudar o Detener abajo.`,
+        )
+        banner.hidden = false
+      }
+      $('feedback').hidden = false
+      if (data?.canRevise && !$('revise').hidden) $('revise').focus({ preventScroll: true })
+      else if (!$('resume').hidden) $('resume').focus({ preventScroll: true })
+      break
+    }
+    case 'appPolicyChanged':
+      appPolicyUi?.update?.(data)
+      break
+    case 'privacyState':
+      refreshPrivacyStatus(data)
+      break
+    case 'quickActionsChanged':
+      syncQuickActionsList(Array.isArray(data) ? data : [])
+      break
+    case 'quickActionFormNeeded':
+      qaFillCardUi?.open(data)
+      void syncDesktopLayout()
+      break
+    case 'quickActionFillComposer':
+      if (typeof data?.text === 'string') {
+        field.value = data.text
+        field.focus({ preventScroll: true })
+        refresh()
+      }
+      break
+    case 'quickActionNeedsPermission':
+      renderQuickActionPermissionBanner(data)
+      break
+    case 'quickActionHistory':
+      break
+    case 'preferencesState':
+      syncPreferencesUi(data)
+      break
+    case 'preferenceProposal':
+      syncPreferencesProposal(data)
+      break
+    case 'capsuleState':
+      if (data?.mode === 'capsule' || data?.mode === 'panel') {
+        setShellMode(data.mode, { fromHost: true })
+        capsuleShellUi?.setPreferences?.({
+          mode: data.mode,
+          popoverDirection: data.popoverDirection || 'down',
+          theme: data.preferences?.theme,
+          size: data.preferences?.size,
+          reducedMotion: data.preferences?.reducedMotion,
+        })
+        if (data.preferences) {
+          applyAppearancePrefs({ ...data.preferences, persist: false })
+        }
+      }
+      break
+    case 'companionState':
+      if (data?.config) {
+        companionUi?.setConfig?.(data.config)
+        companionPreviewUi?.update?.({ config: data.config })
+      }
+      break
+    case 'companionOpenPreview':
+      openSettingsAt('extensions', $('companionDrawer'))
+      break
+    case 'oneShotGuideState':
+      if ($('oneShotGuideSlot') && data?.status && data.status !== 'idle') {
+        $('oneShotGuideSlot').hidden = false
+      }
+      oneShotGuideUi?.update?.({
+        ...data,
+        language: en ? 'en' : 'zh',
+        compact: shellMode === 'capsule',
+        authorized: Boolean(cfg.desktop),
+        hasSelection: Boolean(data?.hasSelection ?? !$('selectionPreview').hidden),
+      })
+      break
+    case 'voiceReadiness':
+      voiceReady = Boolean(data?.ready)
+      updateMicStatusUi({ ...data, continuous: Boolean(cfg.continuous) })
+      refresh()
+      break
+    case 'openModelSetup':
+      openSettingsAt('models', $('modelHelp'))
+      break
+    case 'modelEffortChanged':
+      modelEffortUi?.update?.(data)
+      break
   }
 }
 
@@ -2175,6 +2513,7 @@ $('studioMic').onclick = listen
 $('studioExport').onclick = () => {
   if (studio.active) downloadPoster(studio.poster)
 }
+initIntegratedWidgets()
 if (native) {
   document.body.classList.add('native', 'starting')
   document.querySelector('.traffic').hidden = false
@@ -2227,6 +2566,27 @@ if (native) {
   }
   updateState = caps.updater || null
   mcpBridgeState = caps.mcpBridge || null
+  if ($('hideToTrayBtn')) $('hideToTrayBtn').hidden = false
+  if (caps.privacy) refreshPrivacyStatus(caps.privacy)
+  if (caps.macBackground) refreshMacBackground(caps.macBackground)
+  if (caps.isolatedWorkflow) refreshIsolatedWorkflow(caps.isolatedWorkflow)
+  if (Array.isArray(caps.quickActions)) syncQuickActionsList(caps.quickActions)
+  if (caps.appPolicy) appPolicyUi?.update?.(caps.appPolicy)
+  if (caps.capsule?.mode === 'capsule' || caps.capsule?.mode === 'panel') {
+    setShellMode(caps.capsule.mode, { fromHost: true })
+    if (caps.capsule.preferences) applyAppearancePrefs({ ...caps.capsule.preferences, persist: false })
+  }
+  if (caps.companion) {
+    companionUi?.setConfig?.(caps.companion)
+    companionPreviewUi?.update?.({ config: caps.companion })
+  }
+  if (caps.oneShotGuide) {
+    oneShotGuideUi?.update?.({ ...caps.oneShotGuide, language: en ? 'en' : 'zh', compact: shellMode === 'capsule' })
+  }
+  if (caps.voiceReadiness) updateMicStatusUi({ ...caps.voiceReadiness, continuous: Boolean(cfg.continuous) })
+  if (caps.modelEffort) modelEffortUi?.update?.(caps.modelEffort)
+  disposeMicWatch = watchMicrophones(() => void refreshMicDevices())
+  void refreshUpdateSources()
   refreshHelpHints()
   refreshShortcuts()
   new ResizeObserver(() => {
@@ -2323,6 +2683,24 @@ document.addEventListener('keydown', (e) => {
     return
   }
   if (e.key === 'Escape') {
+    const openDialog = document.querySelector('dialog[open]')
+    if (openDialog && openDialog.id !== 'moonStudio') {
+      e.preventDefault()
+      openDialog.close()
+      return
+    }
+    if (qaFillCardUi?.getState?.()) {
+      e.preventDefault()
+      qaFillCardUi.close()
+      if (native) call('quickActionCancelPending', { reason: 'escape' }).catch(() => {})
+      return
+    }
+    if ($('oneShotGuideSlot') && !$('oneShotGuideSlot').hidden) {
+      e.preventDefault()
+      if (native) call('oneShotGuide', { action: 'stop', reason: 'escape' }).catch(() => {})
+      $('oneShotGuideSlot').hidden = true
+      return
+    }
     if (workflowsOpen) {
       e.preventDefault()
       closeWorkflowsPanel(true)
@@ -2378,7 +2756,7 @@ function resetProbe() {
 }
 
 function supportsSpeechLanguage(pack) {
-  return caps.speechPacks.find((item) => item.id === pack)?.languages.includes(speechLanguage)
+  return Boolean(caps.speechPacks?.find((item) => item.id === pack)?.languages.includes(speechLanguage))
 }
 
 function refreshSpeechPrefs() {
@@ -2594,17 +2972,38 @@ function refreshMcpBridge(next = mcpBridgeState, errorMessage = '') {
   }
   note.dataset.error = 'no'
   if (next.mode === 'env') {
-    note.textContent = en
-      ? `MCP bridge is active via environment variables (127.0.0.1:${next.port}), taking priority over auto-discovery.`
-      : `已通过环境变量启用 MCP 桥接（127.0.0.1:${next.port}），优先于自动发现文件。`
+    const targetDesc =
+      next.transport === 'ipc'
+        ? next.endpoint || pick('private local IPC', '本机私有通道', 'IPC local privado')
+        : `127.0.0.1:${next.port}`
+    note.textContent = pick(
+      `MCP bridge is active via environment variables (${targetDesc}), taking priority over auto-discovery.`,
+      `已通过环境变量启用 MCP 桥接（${targetDesc}），优先于自动发现文件。`,
+      `El puente MCP está activo mediante variables de entorno (${targetDesc}) con prioridad sobre el autodescubrimiento.`,
+    )
+  } else if (next.enabled && next.transport === 'ipc') {
+    const channelKind =
+      typeof next.endpoint === 'string' && next.endpoint.startsWith('\\\\.\\pipe\\')
+        ? pick('named pipe', '命名管道', 'tubería con nombre')
+        : pick('Unix socket', '本机私有通道', 'socket local privado')
+    const endpointSuffix = next.endpoint ? ` · ${next.endpoint}` : ''
+    note.textContent = pick(
+      `Local private IPC bridge is active (same-user ${channelKind}, no TCP port${endpointSuffix}). Turning this off or quitting revokes the session immediately.`,
+      `已开启本机私有 IPC 桥接（仅当前用户可访问的${channelKind}，不监听 TCP 端口${endpointSuffix}）。关闭开关或退出应用会立即撤销会话与令牌。`,
+      `Puente IPC privado local activo (${channelKind} del mismo usuario, sin puerto TCP${endpointSuffix}). Al desactivarlo o salir, la sesión se revoca de inmediato.`,
+    )
   } else if (next.enabled) {
-    note.textContent = en
-      ? `Local auto-discovery is on (127.0.0.1:${next.port}). Other local processes under the same OS account may read this discovery file; turning this off or quitting revokes the token immediately.`
-      : `已开启本机自动发现（127.0.0.1:${next.port}）。同一操作系统账号下的本机进程可能读取该发现信息；关闭开关或退出应用会立即撤销令牌。`
+    note.textContent = pick(
+      `Local auto-discovery is on (127.0.0.1:${next.port}). Other local processes under the same OS account may read this discovery file; turning this off or quitting revokes the token immediately.`,
+      `已开启本机自动发现（127.0.0.1:${next.port}）。同一操作系统账号下的本机进程可能读取该发现信息；关闭开关或退出应用会立即撤销令牌。`,
+      `Autodescubrimiento local activado (127.0.0.1:${next.port}). Otros procesos locales del mismo usuario pueden leer este archivo; al desactivarlo o salir, el token se revoca de inmediato.`,
+    )
   } else {
-    note.textContent = en
-      ? 'Off by default. Writes a loopback port and fresh random token to your private user directory for local coding agents. Other local processes under the same OS account may read this file. MCP never expands your shared area and still obeys Guide-only mode and approvals.'
-      : '默认关闭。开启后会在当前用户私有目录写入本地端口与随机令牌，供本机编码助手连接。同一操作系统账号下的本机进程可能读取该发现信息。接入 MCP 不会扩大当前共享选区，执行动作仍受仅标注模式与确认门控限制。'
+    note.textContent = pick(
+      'Off by default. Exposes a private local IPC channel (or loopback token) in your private user directory for local coding agents. MCP never expands your shared area and still obeys Guide-only mode and approvals.',
+      '默认关闭。开启后会在当前用户私有目录创建本机私有 IPC 通道（或本地令牌），供本机编码助手连接。接入 MCP 不会扩大当前共享选区，执行动作仍受仅标注模式与确认门控限制。',
+      'Desactivado de forma predeterminada. Expone un canal IPC privado local en tu directorio de usuario para agentes locales. MCP nunca amplía tu área compartida y respeta el modo solo guía y las aprobaciones.',
+    )
   }
 }
 
@@ -3102,6 +3501,19 @@ function refreshUpdate(next = updateState) {
   const busy = next.phase === 'checking' || next.phase === 'downloading'
   $('checkUpdate').disabled = busy
   $('checkUpdate').textContent = t(next.phase === 'checking' ? '正在检查…' : '检查更新')
+  if ($('cancelUpdateBtn')) $('cancelUpdateBtn').hidden = !busy
+  if ($('upgradeNoticeBanner') && $('upgradeNoticeText')) {
+    const hasUpgrade = Boolean(next.lastUpgrade?.version || next.lastUpgrade?.fromVersion)
+    $('upgradeNoticeBanner').hidden = !hasUpgrade
+    if (hasUpgrade) {
+      $('upgradeNoticeText').textContent = pick(
+        `Updated to v${next.lastUpgrade.version || next.currentVersion}.`,
+        `已更新至 v${next.lastUpgrade.version || next.currentVersion}。`,
+        `Actualizado a v${next.lastUpgrade.version || next.currentVersion}.`,
+      )
+    }
+  }
+  setupJourneyUi?.update?.({ updater: next })
   const actionable = next.phase === 'ready' || next.phase === 'available'
   $('applyUpdate').hidden = !actionable
   $('applyUpdate').textContent = t(next.phase === 'ready' ? '重启并更新' : '查看新版本')
@@ -3158,16 +3570,19 @@ if (native) {
     settings(slot, brain, provider) {
       if (settingsOpen) return closeSettings()
       showSettings(true)
-      if (!$('launchAudio').hidden && !caps.voice && voiceState !== 'idle') {
-        openSpeechSetup()
+      if (!$('launchAudio').hidden) {
+        if (!caps.voice && voiceState !== 'idle') openSpeechSetup()
+        else setSettingsTab('general')
         return
       }
       $('brain').value = brain
       if (slot) {
+        ensureSettingsTabFor($('mode'))
         $('mode').value = slot === 'primary' ? 'vision' : slot
         changeRoute()
         $('brain').focus()
       } else {
+        ensureSettingsTabFor($('modelHelp'))
         $('modelHelp').open = true
         if (provider) {
           $('provider').value = provider
@@ -4001,6 +4416,7 @@ if (native) {
   }
   $('updateBadge').onclick = () => {
     if (!settingsOpen) showSettings()
+    ensureSettingsTabFor($('updateBox'))
     $('updateBox').scrollIntoView({ block: 'center' })
     if (!$('applyUpdate').hidden) $('applyUpdate').focus()
   }
@@ -4460,6 +4876,12 @@ $('apply').onclick = async () => {
       countdown: false,
       verifyGoal,
       incremental: !verifyGoal && !$('incrementalBox').hidden && $('incremental').checked,
+      autoResumeOnYield: Boolean($('autoResumeOnYield')?.checked),
+      effort: modelEffortUi?.getState?.()?.requested || cfg.effort || 'auto',
+      stateObserver: Boolean($('stateObserver')?.checked),
+      observerLocalProvider: $('observerLocalProvider')?.value || '',
+      observerLocalModel: $('observerLocalModel')?.value?.trim() || '',
+      experimentalAlignmentMode: $('experimentalAlignmentMode')?.value || 'baseline_veto',
     })
     if (!$('askPolicyBox').hidden && (askPolicy === 'always' || askPolicy === 'smart')) {
       saveAskPolicy(askPolicy)
@@ -4544,6 +4966,7 @@ for (const id of ['config', 'more']) $(id).onclick = () => showSettings()
 $('connection').onclick = () => {
   if (!native || cfg.desktop) return showSettings()
   if (!settingsOpen) showSettings()
+  ensureSettingsTabFor($('modelHelp'))
   $('modelHelp').open = true
   const control = $('unlockConnection').hidden ? $('provider') : $('unlockConnection')
   control.focus()
@@ -4552,6 +4975,7 @@ $('connection').onclick = () => {
 $('guideDesktop').onclick = () => {
   if (!native || cfg.desktop) return
   if (!settingsOpen) showSettings(true)
+  ensureSettingsTabFor($('guide'))
   $('target').value = 'desktop'
   $('mode').value = 'local'
   $('guide').checked = true
@@ -4739,6 +5163,7 @@ $('deny').onclick = () => call('review', { id: reviewId, accept: false })
 $('pause').onclick = () => call('pause')
 $('panelBrain').onclick = () => {
   if (!settingsOpen) showSettings()
+  ensureSettingsTabFor($('brain'))
   $('brain').focus()
 }
 $('panelPolicy').onchange = () => {
@@ -4755,7 +5180,19 @@ $('panelPolicy').onchange = () => {
     countdown: false,
   }).catch(report)
 }
-$('stop').onclick = () => call('stop')
+$('stop').onclick = () => {
+  if (native && currentKind === 'isolated-workflow') {
+    call('isolatedWorkflow', { action: 'stop' }).catch(() => {})
+  }
+  if (qaFillCardUi?.getState?.()) {
+    qaFillCardUi.close()
+    if (native) call('quickActionCancelPending', { reason: 'stop' }).catch(() => {})
+  }
+  if ($('oneShotGuideSlot') && !$('oneShotGuideSlot').hidden) {
+    if (native) call('oneShotGuide', { action: 'stop', reason: 'stop' }).catch(() => {})
+  }
+  call('stop')
+}
 $('stopTts').onclick = () => call('stopTts').catch(report)
 $('erase').onclick = () => call('erase')
 $('revise').onclick = () => {
@@ -4849,7 +5286,7 @@ for (const b of $('ideas').children) b.onclick = () => submit(b.dataset.prompt)
 document.addEventListener('pointerdown', (e) => {
   if (
     settingsOpen &&
-    !e.target.closest('#settings,#config,#connection,#computer,#more,#launchSettings,#panelBrain,#panelLive,#updateBadge')
+    !e.target.closest('#settings,#config,#connection,#computer,#more,#launchSettings,#panelBrain,#panelLive,#updateBadge,#welcomeSetupJourney,#managePrefsBtn')
   )
     closeSettings()
   if (
@@ -4858,5 +5295,1209 @@ document.addEventListener('pointerdown', (e) => {
   )
     closeWorkflowsPanel()
 })
+
+function setSettingsTab(tab = 'general') {
+  const valid = ['general', 'permissions', 'models', 'extensions'].includes(tab) ? tab : 'general'
+  activeSettingsTab = valid
+  const tabBar = $('settingsTabs')
+  if (tabBar) {
+    for (const btn of tabBar.querySelectorAll('[role="tab"]')) {
+      const selected = btn.dataset.settingsTab === valid
+      btn.setAttribute('aria-selected', String(selected))
+      btn.tabIndex = selected ? 0 : -1
+    }
+  }
+  for (const panel of document.querySelectorAll('.settingsGroup[data-settings-panel]')) {
+    panel.hidden = panel.dataset.settingsPanel !== valid
+  }
+}
+
+function ensureSettingsTabFor(el) {
+  const panel = el?.closest?.('.settingsGroup[data-settings-panel]')
+  if (panel?.dataset?.settingsPanel) setSettingsTab(panel.dataset.settingsPanel)
+}
+
+function openSettingsAt(tab, focusEl = null) {
+  if (!settingsOpen) showSettings()
+  setSettingsTab(tab)
+  if (focusEl) {
+    if (focusEl.tagName === 'DETAILS') focusEl.open = true
+    focusEl.scrollIntoView({ block: 'nearest' })
+    if (typeof focusEl.focus === 'function') focusEl.focus({ preventScroll: true })
+  }
+}
+
+function syncObserverLocalRows() {
+  const on = Boolean($('stateObserver')?.checked)
+  if ($('observerLocalRow')) $('observerLocalRow').hidden = !on
+  const hasLocal = on && Boolean($('observerLocalProvider')?.value)
+  if ($('observerLocalModelRow')) $('observerLocalModelRow').hidden = !hasLocal
+}
+
+function readSavedAppearance() {
+  try {
+    return {
+      theme: ['auto', 'light', 'dark'].includes(localStorage.getItem('skydive.theme'))
+        ? localStorage.getItem('skydive.theme')
+        : 'auto',
+      size: ['compact', 'standard', 'large'].includes(localStorage.getItem('skydive.capsuleSize'))
+        ? localStorage.getItem('skydive.capsuleSize')
+        : 'standard',
+      reducedMotion: localStorage.getItem('skydive.reducedMotion') === 'true',
+    }
+  } catch {
+    return { theme: 'auto', size: 'standard', reducedMotion: false }
+  }
+}
+
+function applyAppearancePrefs({ theme, size, reducedMotion, persist = true } = {}) {
+  const current = readSavedAppearance()
+  const nextTheme = ['auto', 'light', 'dark'].includes(theme) ? theme : current.theme
+  const nextSize = ['compact', 'standard', 'large'].includes(size) ? size : current.size
+  const nextReduced = typeof reducedMotion === 'boolean' ? reducedMotion : current.reducedMotion
+  document.documentElement.dataset.theme = nextTheme
+  document.documentElement.dataset.reducedMotion = String(nextReduced)
+  if ($('themeSelect')) $('themeSelect').value = nextTheme
+  if ($('capsuleSizeSelect')) $('capsuleSizeSelect').value = nextSize
+  if ($('reducedMotionToggle')) $('reducedMotionToggle').checked = nextReduced
+  capsuleShellUi?.setPreferences?.({ theme: nextTheme, size: nextSize, reducedMotion: nextReduced })
+  companionUi?.setConfig?.({ theme: nextTheme === 'auto' ? 'system' : nextTheme })
+  if (persist) {
+    try {
+      localStorage.setItem('skydive.theme', nextTheme)
+      localStorage.setItem('skydive.capsuleSize', nextSize)
+      localStorage.setItem('skydive.reducedMotion', String(nextReduced))
+    } catch {}
+    if (native) {
+      call('capsulePrefs', { theme: nextTheme, size: nextSize, reducedMotion: nextReduced }).catch(() => {})
+    }
+  }
+}
+
+function setShellMode(mode, { fromHost = false } = {}) {
+  if (mode === 'tray') {
+    if (native) call('capsuleMode', 'tray').catch(report)
+    return
+  }
+  const next = mode === 'capsule' ? 'capsule' : 'panel'
+  shellMode = next
+  document.body.dataset.shellMode = next
+  $('panel').hidden = next === 'capsule'
+  capsuleShellUi?.setPreferences?.({ mode: next })
+  progressBubble?.setCompact?.(next === 'capsule')
+  oneShotGuideUi?.update?.({ compact: next === 'capsule' })
+  if ($('studioCapsuleBtn')) {
+    $('studioCapsuleBtn').textContent = next === 'capsule'
+      ? pick('Full panel', '展开面板', 'Panel completo')
+      : t('胶囊模式')
+  }
+  if (!fromHost && native) {
+    call('capsuleMode', next).catch(report)
+  }
+  syncCapsuleAndCompanion()
+}
+
+function syncCapsuleAndCompanion() {
+  const st = lastRenderedState || { phase }
+  capsuleShellUi?.update?.({
+    phase: st.phase || phase,
+    id: st.id,
+    text: st.text,
+    review: st.review,
+    messageReview: st.messageReview,
+    backgroundApproval: st.backgroundApproval,
+    countdownMs: st.countdownMs,
+    canRevise: st.canRevise,
+    desktop: cfg.desktop,
+    guide: cfg.guide,
+    scope: $('scope')?.textContent || '',
+    micOn,
+    pttState,
+    globalPttState,
+    partialTranscript,
+    liveState,
+    language: lang,
+    existingReviewEl: $('review'),
+  })
+  companionUi?.update?.({
+    state: resolveCompanionState({
+      phase,
+      micOn,
+      pttState,
+      globalPttState,
+      approvalActive: phase === 'review',
+      paused: phase === 'paused' || isLivePaused(),
+    }),
+    approvalActive: phase === 'review',
+  })
+}
+
+function refreshPrivacyStatus(next) {
+  if (!next || typeof next !== 'object') return
+  privacyState = { ...privacyState, ...next }
+  const paused = Boolean(privacyState.paused)
+  const badge = $('privacyStatusBadge')
+  if (badge) {
+    badge.textContent = t(paused ? '共享已暂停' : '正常')
+    badge.dataset.policy = paused ? 'always' : 'smart'
+  }
+  const scopeNote = $('privacyScopeNote')
+  if (scopeNote) {
+    const scope = privacyState.scope
+    scopeNote.textContent = scope
+      ? lang === 'zh'
+        ? scope.noticeZh || scope.noticeEn || ''
+        : scope.noticeEn || scope.noticeZh || ''
+      : pick(
+          'Excluded apps are redacted before screenshots, accessibility reads, or model requests.',
+          '被排除的应用会在截图、控件读取和模型发送前自动遮挡或暂停共享。',
+          'Las apps excluidas se ocultan antes de capturas, lecturas de accesibilidad o envíos al modelo.',
+        )
+  }
+  const banner = $('privacyBanner')
+  if (banner) {
+    banner.hidden = !paused
+    if (paused) {
+      // Never render any excluded window title; show only the safe pause reason.
+      const reason = privacyState.reason ? t(privacyState.reason) : t('共享已暂停')
+      banner.textContent = `${t('共享已暂停')} · ${reason}`
+    } else {
+      banner.textContent = ''
+    }
+  }
+}
+
+function refreshMacBackground(data) {
+  const box = $('macBackgroundBox')
+  const summary = $('macBgSummary')
+  if (!box || !summary) return
+  if (!native || !data) {
+    box.hidden = true
+    return
+  }
+  box.hidden = false
+  const verified = Array.isArray(data.verifiedControls) ? data.verifiedControls.join(', ') : ''
+  const reasonText = data.reason && data.unsupportedReasons?.[data.reason]?.message
+    ? data.unsupportedReasons[data.reason].message
+    : ''
+  summary.textContent = data.supported
+    ? pick(
+        `Supported${verified ? ' · Verified controls: ' + verified : ''}.`,
+        `可用${verified ? ' · 已验证控件：' + verified : ''}。`,
+        `Compatible${verified ? ' · Controles verificados: ' + verified : ''}.`,
+      )
+    : reasonText || pick('Not supported on this platform.', '当前平台不支持 macOS 后台辅助操作。', 'No compatible en esta plataforma.')
+}
+
+function refreshIsolatedWorkflow(data) {
+  const box = $('isolatedWorkflowBox')
+  const note = $('isolatedWorkflowNote')
+  if (!box || !note) return
+  if (!native || !data?.supported) {
+    box.hidden = true
+    return
+  }
+  box.hidden = false
+  note.textContent = pick(
+    'Runs in an isolated background session and reports both outcome and focus isolation.',
+    '在隔离后台会话中运行，并分别记录目标效果与前台焦点隔离证据。',
+    'Se ejecuta en una sesión aislada en segundo plano e informa resultado y aislamiento del foco.',
+  )
+}
+
+function updateMicStatusUi(snapshot = {}) {
+  const host = $('micStatusHost')
+  if (!host || !micStatusUi) return
+  const st = snapshot.state || 'idle'
+  host.hidden = st === 'idle'
+  micStatusUi.update({ ...snapshot, lang: en ? 'en' : 'zh' })
+}
+
+function syncQuickActionsList(list) {
+  cachedQuickActions = Array.isArray(list) ? list : []
+  const busy = ['running', 'thinking', 'review'].includes(phase)
+  qaCapsuleUi?.update?.({ actions: cachedQuickActions, busy, language: lang })
+  qaPanelUi?.update?.({ actions: cachedQuickActions, workflows, language: lang })
+}
+
+function renderQuickActionPermissionBanner(req) {
+  const banner = $('qaPermBanner')
+  if (!banner) return
+  pendingQuickActionPerm = req || null
+  if (!req) {
+    banner.hidden = true
+    banner.replaceChildren()
+    return
+  }
+  banner.hidden = false
+  banner.replaceChildren()
+  const msg = document.createElement('span')
+  msg.textContent = t(req.message || '需要恢复系统权限后再继续该快捷动作。')
+  const actions = document.createElement('div')
+  actions.className = 'row'
+  const resumeBtn = document.createElement('button')
+  resumeBtn.type = 'button'
+  resumeBtn.className = 'solid compactBtn'
+  resumeBtn.textContent = t('恢复执行')
+  resumeBtn.onclick = () => {
+    const token = pendingQuickActionPerm?.token
+    renderQuickActionPermissionBanner(null)
+    if (native && token) call('quickActionResumePermission', { token }).catch(report)
+  }
+  const cancelBtn = document.createElement('button')
+  cancelBtn.type = 'button'
+  cancelBtn.className = 'outline compactBtn'
+  cancelBtn.textContent = t('取消')
+  cancelBtn.onclick = () => {
+    renderQuickActionPermissionBanner(null)
+    if (native) call('quickActionCancelPending', { reason: 'user-cancel' }).catch(() => {})
+  }
+  actions.append(resumeBtn, cancelBtn)
+  banner.append(msg, actions)
+}
+
+async function triggerQuickActionById(id) {
+  if (native) {
+    const res = await call('quickActionRun', { id, source: 'ui' })
+    if (res?.status === 'needs_form') qaFillCardUi?.open(res)
+    else if (res?.status === 'filled' && typeof res.text === 'string') {
+      field.value = res.text
+      field.focus({ preventScroll: true })
+      refresh()
+    }
+    return res
+  }
+  const item = cachedQuickActions.find((a) => a.id === id)
+  if (!item) return null
+  const slots = Array.isArray(item.slots) ? item.slots : []
+  const placeholders =
+    slots.length > 0
+      ? slots
+      : [...String(item.template || '').matchAll(/\{\{\s*([^}\s]+)\s*\}\}/g)].map((m) => ({
+          name: m[1],
+          label: m[1],
+          required: true,
+        }))
+  if (placeholders.length > 0) {
+    qaFillCardUi?.open({ token: `local:${item.id}`, action: item, slots: placeholders, values: {}, source: 'ui' })
+    return { status: 'needs_form' }
+  }
+  const text = String(item.template || item.name || '')
+  if (item.autoRun === false) {
+    field.value = text
+    field.focus({ preventScroll: true })
+    refresh()
+    return { status: 'filled', text }
+  }
+  await submit(text)
+  return { status: 'started' }
+}
+
+function syncPreferencesUi(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return
+  lastPreferencesSnapshot = snapshot
+  prefsPanelUi?.update?.(snapshot)
+  if ($('preferenceProposalHost')) {
+    const hasProp = Boolean(snapshot.proposal)
+    $('preferenceProposalHost').hidden = !hasProp
+    if (hasProp) prefsProposalUi?.update?.(snapshot)
+  }
+}
+
+function syncPreferencesProposal(proposal) {
+  const next = { ...(lastPreferencesSnapshot || offlinePrefsState), proposal }
+  syncPreferencesUi(next)
+}
+
+async function refreshUpdateSources() {
+  const row = $('updateSourceRow')
+  const select = $('updateSourceSelect')
+  if (!native || !row || !select) return
+  try {
+    const sources = await call('listUpdateSources')
+    if (!Array.isArray(sources) || !sources.length) {
+      row.hidden = true
+      return
+    }
+    row.hidden = false
+    select.replaceChildren(
+      ...sources.map((s) => {
+        const opt = new Option(s.label || s.name || s.id, s.id)
+        if (s.active || s.selected) opt.selected = true
+        return opt
+      }),
+    )
+  } catch {
+    row.hidden = true
+  }
+}
+
+function createOfflineDocToolsCall() {
+  const files = [
+    { handle: 'f1', name: 'quarterly-sales.xlsx', kind: 'sheet', size: 18420 },
+  ]
+  let preview = null
+  return async (action, payload = {}) => {
+    if (action === 'status' || action === 'checkRuntime') {
+      return {
+        runtime: {
+          status: 'ready',
+          installed: true,
+          enabled: true,
+          pythonVersion: 'demo',
+          dir: 'offline-demo',
+        },
+        files: files.slice(),
+        preview,
+      }
+    }
+    if (action === 'listFiles' || action === 'pickFiles') {
+      return { files: files.slice() }
+    }
+    if (action === 'run') {
+      preview = {
+        runId: 'demo-preview-1',
+        revision: 1,
+        module: payload.module || 'sheet',
+        operation: payload.operation || 'summarize',
+        readOnly: false,
+        result: {
+          summary: pick(
+            'Offline preview: 3 summary rows computed (original file untouched).',
+            '离线变更预览：已汇总 3 行数据（原文件未修改，确认后才会另存副本）。',
+            'Vista previa sin conexión: 3 filas resumidas (archivo original intacto).',
+          ),
+          changes: [
+            { location: 'Summary!A1:C3', before: '(empty)', after: 'Q1–Q3 Totals: 12,480' },
+          ],
+          warnings: [t('当前离线浏览器模式仅展示只读演示，桌面端支持完整操作。')],
+          preview: { rows: [['Quarter', 'Total'], ['Q1', '3,920'], ['Q2', '4,110'], ['Q3', '4,450']] },
+        },
+        outputs: [
+          { name: 'quarterly-sales-copy.xlsx', size: 19200, verified: true, formatCheck: 'ok', suggestedPath: 'quarterly-sales-copy.xlsx' },
+        ],
+      }
+      return preview
+    }
+    if (action === 'discard' || action === 'discardPreview' || action === 'cancel') {
+      preview = null
+      return { preview: null }
+    }
+    if (action === 'saveCopy' || action === 'commitPreview') {
+      const savedPath = 'quarterly-sales-copy.xlsx (offline demo)'
+      preview = null
+      return { saved: true, primaryPath: savedPath, paths: [savedPath] }
+    }
+    return { ok: true, files: files.slice(), preview }
+  }
+}
+
+function createOfflineCalendarCall() {
+  let revision = 1
+  let currentDrafts = []
+  return async (op, data = {}) => {
+    if (op !== 'calendar') return null
+    const action = data.action
+    if (action === 'status') {
+      return {
+        authorized: false,
+        platform: 'web',
+        calendars: [],
+        reminders: [],
+        notice: t('当前离线浏览器模式仅展示只读演示，桌面端支持完整操作。'),
+      }
+    }
+    if (action === 'extract' || action === 'preview') {
+      const sampleText =
+        data.selection ||
+        data.text ||
+        pick(
+          'Design review tomorrow at 10:00 AM - 11:00 AM in Studio B',
+          '明天上午 10:00 到 11:00 在 B 会议室进行设计评审',
+          'Revisión de diseño mañana de 10:00 a 11:00 en Sala B',
+        )
+      const extracted = extractCalendarDrafts({
+        selection: sampleText,
+        pageTitle: data.pageTitle || 'Open Skydive',
+        now: new Date(),
+      })
+      currentDrafts = Array.isArray(extracted) ? extracted : extracted?.drafts || []
+      revision += 1
+      const draft = currentDrafts[0] || null
+      return {
+        revision,
+        activeIndex: 0,
+        drafts: currentDrafts,
+        draft,
+        ics: draft ? buildIcs(draft) : '',
+        warnings: draft?.warnings || [],
+      }
+    }
+    if (action === 'update') {
+      const idx = Number.isInteger(data.activeIndex) ? data.activeIndex : 0
+      if (currentDrafts[idx] && data.patch) {
+        currentDrafts[idx] = { ...currentDrafts[idx], ...data.patch }
+      }
+      revision += 1
+      const draft = currentDrafts[idx] || currentDrafts[0] || null
+      return {
+        revision,
+        activeIndex: idx,
+        drafts: currentDrafts,
+        draft,
+        ics: draft ? buildIcs(draft) : '',
+      }
+    }
+    if (action === 'saveIcs') {
+      const draft = currentDrafts[0]
+      return { status: 'saved', filePath: 'open-skydive-draft.ics', ics: draft ? buildIcs(draft) : '' }
+    }
+    return { ok: true, revision }
+  }
+}
+
+function openDocumentTools() {
+  activeDocToolsDialog?.close?.()
+  const dialogCall = native
+    ? (op, payload) => call(op, payload)
+    : (op, payload) => createOfflineDocToolsCall()(payload?.action, payload)
+  activeDocToolsDialog = openDocumentToolsDialog(dialogCall, {
+    onError: (err) => report(err),
+    onSaved: ({ primaryPath }) => {
+      if (primaryPath) {
+        render({
+          phase: 'done',
+          text: pick(`Saved copy: ${primaryPath}`, `已另存副本：${primaryPath}`, `Copia guardada: ${primaryPath}`),
+        })
+      }
+    },
+  })
+}
+
+function openCalendarDraftPreview() {
+  activeCalendarDialog?.dispose?.()
+  const calCall = native ? (op, data) => call(op, data) : createOfflineCalendarCall()
+  const selection =
+    $('selectionOriginal')?.textContent?.trim() ||
+    field.value.trim() ||
+    pick(
+      'Team sync tomorrow 10:00 - 10:45 in Room 3',
+      '明天上午 10:00 到 10:45 在 3 号会议室开同步会',
+      'Sincronización mañana 10:00 - 10:45 en Sala 3',
+    )
+  activeCalendarDialog = openCalendarPreview(
+    calCall,
+    { selection, pageTitle: document.title },
+    {
+      lang: document.documentElement.lang || lang,
+      onComplete: (receipt) => {
+        const dest = receipt?.filePath || receipt?.entry?.calendarName || ''
+        if (dest) {
+          render({
+            phase: 'done',
+            text: pick(`Calendar saved: ${dest}`, `已保存日程：${dest}`, `Calendario guardado: ${dest}`),
+          })
+        }
+      },
+      onError: (err) => report(err),
+    },
+  )
+}
+
+function initIntegratedWidgets() {
+  // 1. Settings 4-tab navigation (General / Permissions / Models / Extensions)
+  const tabBar = $('settingsTabs')
+  if (tabBar) {
+    const tabs = [...tabBar.querySelectorAll('[role="tab"]')]
+    for (const tabBtn of tabs) {
+      tabBtn.onclick = () => setSettingsTab(tabBtn.dataset.settingsTab)
+    }
+    tabBar.addEventListener('keydown', (e) => {
+      const idx = tabs.indexOf(document.activeElement)
+      if (idx < 0) return
+      let nextIdx = -1
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length
+      else if (e.key === 'Home') nextIdx = 0
+      else if (e.key === 'End') nextIdx = tabs.length - 1
+      if (nextIdx >= 0) {
+        e.preventDefault()
+        setSettingsTab(tabs[nextIdx].dataset.settingsTab)
+        tabs[nextIdx].focus()
+      }
+    })
+  }
+  setSettingsTab('general')
+
+  // 2. Appearance & capsule theme/size/reduced-motion preferences
+  applyAppearancePrefs({ ...readSavedAppearance(), persist: false })
+  if ($('themeSelect')) $('themeSelect').onchange = () => applyAppearancePrefs({ theme: $('themeSelect').value })
+  if ($('capsuleSizeSelect')) {
+    $('capsuleSizeSelect').onchange = () => applyAppearancePrefs({ size: $('capsuleSizeSelect').value })
+  }
+  if ($('reducedMotionToggle')) {
+    $('reducedMotionToggle').onchange = () => applyAppearancePrefs({ reducedMotion: $('reducedMotionToggle').checked })
+  }
+  if ($('stateObserver')) $('stateObserver').onchange = () => { syncObserverLocalRows(); notice() }
+  if ($('observerLocalProvider')) $('observerLocalProvider').onchange = () => { syncObserverLocalRows(); notice() }
+  if ($('autoResumeOnYield')) $('autoResumeOnYield').onchange = notice
+  if ($('experimentalAlignmentMode')) $('experimentalAlignmentMode').onchange = notice
+
+  // 3. Yield countdown notice
+  if ($('yieldNotice')) {
+    yieldNotice = mountYieldNotice($('yieldNotice'), {
+      lang,
+      onCancel: (st) => (native ? call('yieldCancel', { yieldId: st?.yieldId }).catch(report) : null),
+      onResume: () => call('resume').catch(report),
+      onStop: () => call('stop').catch(report),
+    })
+  }
+
+  // 4. Progress bubble & step drawer
+  if ($('progressHost')) {
+    progressBubble = mountProgressBubble($('progressHost'), {
+      locale: lang,
+      onStop: () => $('stop').click(),
+      onPause: () => call('pause').catch(report),
+      onResume: () => call('resume').catch(report),
+      onCopy: async (text) => {
+        await navigator.clipboard?.writeText?.(text)
+      },
+      onDismiss: () => {
+        if (!isLivePaused()) $('feedback').hidden = true
+      },
+    })
+  }
+
+  // 5. Full panel ↔ Capsule shell
+  if ($('capsuleHost')) {
+    const savedApp = readSavedAppearance()
+    capsuleShellUi = mountCapsule(
+      $('capsuleHost'),
+      {
+        onMicToggle: () => $('mic').click(),
+        onStop: () => $('stop').click(),
+        onApprove: () => $('allow').click(),
+        onDeny: () => $('deny').click(),
+        onResume: () => $('resume').click(),
+        onRevise: () => $('revise').click(),
+        onToggleMode: (mode) => setShellMode(mode),
+        onHideToTray: () => setShellMode('tray'),
+        onLayoutNeed: ({ mode, popoverOpen, height }) => {
+          if (native && mode === 'capsule' && height > 0) {
+            call('capsuleLayout', { popoverOpen, height }).catch(() => {})
+          }
+        },
+      },
+      {
+        mode: 'panel',
+        theme: savedApp.theme,
+        size: savedApp.size,
+        reducedMotion: savedApp.reducedMotion,
+        language: lang,
+        existingReviewEl: $('review'),
+      },
+    )
+  }
+  for (const id of ['narrowCapsule', 'studioCapsuleBtn', 'settingsCapsuleToggle']) {
+    if ($(id)) {
+      $(id).onclick = () => {
+        if (id === 'settingsCapsuleToggle' && settingsOpen) closeSettings()
+        setShellMode(shellMode === 'capsule' ? 'panel' : 'capsule')
+      }
+    }
+  }
+  if ($('hideToTrayBtn')) {
+    $('hideToTrayBtn').onclick = () => setShellMode('tray')
+  }
+
+  // 6. App Privacy Policy
+  if ($('appPolicyMount')) {
+    if (native) {
+      appPolicyUi = mountAppPolicy($('appPolicyMount'), {
+        locale: lang,
+        call: (op, value) => call(op, value),
+        listen: (fn) => native.listen(fn),
+        onError: (err) => report(err),
+      })
+    } else {
+      let localRev = 1
+      let localHistory = []
+      const demoApps = [
+        { stableKey: 'demo:1password', platform: 'web', displayName: '1Password', bundleId: 'com.1password.app' },
+        { stableKey: 'demo:notes', platform: 'web', displayName: 'Notes', bundleId: 'com.apple.Notes' },
+        { stableKey: 'demo:mail', platform: 'web', displayName: 'Mail', bundleId: 'com.apple.mail' },
+      ]
+      let demoRules = [
+        {
+          key: 'demo:1password',
+          platform: 'web',
+          displayName: '1Password',
+          bundleId: 'com.1password.app',
+          mode: 'exclude',
+          reason: pick('Credentials protected', '保护凭据安全', 'Credenciales protegidas'),
+        },
+      ]
+      const snap = () => ({ snapshot: { revision: localRev, rules: demoRules.slice(), corrupted: false, canUndo: localHistory.length > 0 } })
+      appPolicyUi = mountAppPolicy($('appPolicyMount'), {
+        locale: lang,
+        load: async () => snap(),
+        listApps: async () => demoApps.slice(),
+        setRule: async (rule) => {
+          localHistory.push(demoRules.slice())
+          const key = rule.bundleId ? `demo:${rule.displayName.toLowerCase()}` : `demo:${Date.now()}`
+          demoRules = [...demoRules.filter((r) => r.bundleId !== rule.bundleId), { ...rule, key }]
+          localRev += 1
+          return { rule: { ...rule, key }, ...snap() }
+        },
+        removeRule: async (key) => {
+          localHistory.push(demoRules.slice())
+          demoRules = demoRules.filter((r) => r.key !== key)
+          localRev += 1
+          return { removed: true, ...snap() }
+        },
+        undo: async () => {
+          if (localHistory.length) {
+            demoRules = localHistory.pop()
+            localRev += 1
+          }
+          return { undone: true, ...snap() }
+        },
+        recover: async () => {
+          demoRules = []
+          localHistory = []
+          localRev += 1
+          return { recovered: true, ...snap() }
+        },
+        onError: (err) => report(err),
+      })
+      void appPolicyUi.refresh()
+    }
+  }
+  refreshPrivacyStatus(privacyState)
+
+  // 7. Quick Actions capsule, fill card, and manager panel
+  if (!native) {
+    browserQuickActions = createBrowserQuickActionStorage(globalThis.localStorage)
+    cachedQuickActions = browserQuickActions.list()
+  }
+  if ($('qaCapsuleMount')) {
+    qaCapsuleUi = mountQuickActionsCapsule($('qaCapsuleMount'), {
+      onTrigger: (item) => void triggerQuickActionById(item.id).catch(report),
+      onOpenManager: () => openSettingsAt('extensions', $('quickActionsDrawer')),
+    })
+  }
+  if ($('qaFillCardMount')) {
+    qaFillCardUi = mountQuickActionFillCard($('qaFillCardMount'), {
+      onReadClipboard: () =>
+        native
+          ? call('quickActionReadClipboard')
+          : navigator.clipboard?.readText?.().then((text) => ({ text })).catch(() => ({ text: '' })),
+      onSubmit: async (payload) => {
+        if (native) {
+          if (payload.kind === 'workflow') {
+            await call('workflowRun', { id: payload.workflowId, params: payload.values, voice: payload.voice, fromPending: true })
+          } else {
+            await call('quickActionSubmitForm', payload)
+          }
+          qaFillCardUi?.close()
+          return
+        }
+        const rendered = String(payload?.prompt || payload?.renderedText || payload?.text || '')
+        qaFillCardUi?.close()
+        if (rendered) {
+          if (payload?.autoRun === false) {
+            field.value = rendered
+            field.focus({ preventScroll: true })
+            refresh()
+          } else {
+            await submit(rendered)
+          }
+        }
+      },
+      onCancel: () => {
+        if (native) call('quickActionCancelPending', { reason: 'cancel' }).catch(() => {})
+      },
+    })
+  }
+  if ($('qaPanelMount')) {
+    qaPanelUi = mountQuickActionsPanel($('qaPanelMount'), {
+      onTrigger: (item) => {
+        closeSettings()
+        void triggerQuickActionById(item.id).catch(report)
+      },
+      onSave: async (draft) => {
+        if (native) {
+          const saved = await call('quickActionSave', draft)
+          const list = await call('quickActionList')
+          syncQuickActionsList(list)
+          return saved
+        }
+        const saved = browserQuickActions.save(draft)
+        syncQuickActionsList(browserQuickActions.list())
+        return saved
+      },
+      onDelete: async (id) => {
+        if (native) {
+          const res = await call('quickActionDelete', id)
+          if (Array.isArray(res?.actions)) syncQuickActionsList(res.actions)
+          return res
+        }
+        const removed = browserQuickActions.remove(id)
+        syncQuickActionsList(browserQuickActions.list())
+        return { removed }
+      },
+      onTogglePin: async (id, pinned) => {
+        if (native) {
+          const updated = await call('quickActionTogglePin', { id, pinned })
+          const list = await call('quickActionList')
+          syncQuickActionsList(list)
+          return updated
+        }
+        const updated = browserQuickActions.togglePin(id, pinned)
+        syncQuickActionsList(browserQuickActions.list())
+        return updated
+      },
+    })
+  }
+  syncQuickActionsList(cachedQuickActions)
+
+  // 8. Preferences & voice memory confirmation
+  const prefHistory = []
+  const runOfflinePref = async (action, p = {}) => {
+    const snap = () => {
+      const appNotes = offlinePrefsState.apps[offlinePrefsState.activeApp] || []
+      offlinePrefsState.canUndo = prefHistory.length > 0
+      offlinePrefsState.binding = {
+        app: offlinePrefsState.activeApp,
+        notes: appNotes.slice(),
+        globalNotes: offlinePrefsState.global.slice(),
+        recipient: pick('Local offline practice', '本机离线练习', 'Práctica local sin conexión'),
+        skipOnce: offlinePrefsState.skipOnce,
+      }
+      return { ...offlinePrefsState }
+    }
+    if (action === 'add' && p.note) {
+      prefHistory.push(structuredClone(offlinePrefsState))
+      if (p.scope === 'global') offlinePrefsState.global.push(p.note)
+      else {
+        const key = p.app || offlinePrefsState.activeApp
+        offlinePrefsState.apps[key] = [...(offlinePrefsState.apps[key] || []), p.note]
+      }
+    } else if (action === 'remove') {
+      prefHistory.push(structuredClone(offlinePrefsState))
+      if (p.scope === 'global') offlinePrefsState.global.splice(p.index, 1)
+      else offlinePrefsState.apps[p.app || offlinePrefsState.activeApp]?.splice(p.index, 1)
+    } else if (action === 'edit' && p.note) {
+      prefHistory.push(structuredClone(offlinePrefsState))
+      if (p.scope === 'global') offlinePrefsState.global[p.index] = p.note
+      else if (offlinePrefsState.apps[p.app || offlinePrefsState.activeApp]) {
+        offlinePrefsState.apps[p.app || offlinePrefsState.activeApp][p.index] = p.note
+      }
+    } else if (action === 'clear') {
+      prefHistory.push(structuredClone(offlinePrefsState))
+      if (p.scope === 'global') offlinePrefsState.global = []
+      else offlinePrefsState.apps[p.app || offlinePrefsState.activeApp] = []
+    } else if (action === 'undo' && prefHistory.length) {
+      offlinePrefsState = prefHistory.pop()
+    } else if (action === 'skipOnce') {
+      offlinePrefsState.skipOnce = Boolean(p.enabled)
+    } else if (action === 'confirmProposal') {
+      if (p.note) await runOfflinePref('add', { scope: p.scope, app: p.app, note: p.note })
+      offlinePrefsState.proposal = null
+    }
+    const next = snap()
+    syncPreferencesUi(next)
+    return next
+  }
+  const prefsCallbacks = {
+    lang,
+    onAdd: (p) => (native ? call('preferences', { action: 'add', ...p }).then(syncPreferencesUi) : runOfflinePref('add', p)),
+    onEdit: (p) => (native ? call('preferences', { action: 'edit', ...p }).then(syncPreferencesUi) : runOfflinePref('edit', p)),
+    onRemove: (p) => (native ? call('preferences', { action: 'remove', ...p }).then(syncPreferencesUi) : runOfflinePref('remove', p)),
+    onClear: (p) => (native ? call('preferences', { action: 'clear', ...p }).then(syncPreferencesUi) : runOfflinePref('clear', p)),
+    onUndo: () => (native ? call('preferences', { action: 'undo' }).then(syncPreferencesUi) : runOfflinePref('undo')),
+    onToggleSkipOnce: (enabled) =>
+      native ? call('preferences', { action: 'skipOnce', enabled }).then(syncPreferencesUi) : runOfflinePref('skipOnce', { enabled }),
+    onConfirmProposal: ({ proposal, scope, app, note }) =>
+      native
+        ? call('preferences', { action: 'confirmProposal', proposal, scope, app, note, confirmed: true }).then(syncPreferencesUi)
+        : runOfflinePref('confirmProposal', { proposal, scope, app, note }),
+    onDismissProposal: () =>
+      native
+        ? call('preferences', { action: 'snapshot' }).then((s) => syncPreferencesUi({ ...s, proposal: null }))
+        : syncPreferencesUi({ ...offlinePrefsState, proposal: null }),
+    onRecover: () => (native ? call('preferences', { action: 'recover' }).then(syncPreferencesUi) : runOfflinePref('snapshot')),
+  }
+  if ($('preferencesMount')) {
+    prefsPanelUi = mountPreferences($('preferencesMount'), prefsCallbacks)
+  }
+  if ($('preferenceProposalHost')) {
+    prefsProposalUi = mountPreferences($('preferenceProposalHost'), prefsCallbacks)
+  }
+  if (!native) syncPreferencesUi(offlinePrefsState)
+  if ($('skipPrefsOnceBtn')) {
+    $('skipPrefsOnceBtn').onclick = () => {
+      const next = !(lastPreferencesSnapshot?.skipOnce)
+      void prefsCallbacks.onToggleSkipOnce(next)
+    }
+  }
+  if ($('managePrefsBtn')) {
+    $('managePrefsBtn').onclick = () => openSettingsAt('extensions', $('preferencesDrawer'))
+  }
+
+  // 9. Desktop companion & preview
+  const companionSkins = createSkinStore({ storage: globalThis.localStorage })
+  let savedCompanionCfg = { enabled: false, theme: 'system', size: 'md', clickThrough: false }
+  try {
+    const raw = localStorage.getItem('skydive.companion')
+    if (raw) savedCompanionCfg = { ...savedCompanionCfg, ...JSON.parse(raw) }
+  } catch {}
+  if ($('companionRoot')) {
+    companionUi = mountCompanion($('companionRoot'), {
+      skinStore: companionSkins,
+      lang,
+      config: savedCompanionCfg,
+      onTogglePanel: () => (native ? call('companionTogglePanel').catch(report) : setShellMode(shellMode === 'capsule' ? 'panel' : 'capsule')),
+      onStop: () => $('stop').click(),
+      onClickThroughChange: (passThrough) => (native ? call('companionClickThrough', { passThrough }).catch(() => {}) : null),
+      onClose: () => {
+        companionUi?.setConfig?.({ enabled: false })
+        companionPreviewUi?.update?.({ config: { enabled: false } })
+        if (native) call('companionConfig', { enabled: false }).catch(() => {})
+      },
+    })
+  }
+  if ($('companionPreviewRoot')) {
+    companionPreviewUi = mountCompanionPreview($('companionPreviewRoot'), {
+      skinStore: companionSkins,
+      lang,
+      config: savedCompanionCfg,
+      onConfigChange: (next) => {
+        companionUi?.setConfig?.(next)
+        try {
+          localStorage.setItem('skydive.companion', JSON.stringify(next))
+        } catch {}
+        if (native) call('companionConfig', next).catch(report)
+      },
+    })
+  }
+
+  // 10. One-shot guide & read-only screen suggestions
+  if ($('oneShotGuideSlot')) {
+    oneShotGuideUi = mountOneShotGuide($('oneShotGuideSlot'), {
+      language: en ? 'en' : 'zh',
+      onTeachNext: ({ goal, entry }) =>
+        native
+          ? call('oneShotGuide', { action: 'teachNext', goal, entry })
+          : oneShotGuideUi.update({
+              status: 'step',
+              mode: 'teachNext',
+              step: {
+                title: pick('Try switching the poster theme', '试着切换海报配色', 'Prueba cambiar el tema del póster'),
+                detail: pick(
+                  'Click Dusk or Forest below the poster. Guide mode highlights without taking control.',
+                  '点击海报下方的“日落”或“松林”按钮。只教我模式只提示，不代操作。',
+                  'Haz clic en Atardecer o Bosque debajo del póster. El modo guía solo sugiere.',
+                ),
+              },
+              language: en ? 'en' : 'zh',
+            }),
+      onSuggestWindow: ({ entry }) =>
+        native
+          ? call('oneShotGuide', { action: 'suggestWindow', entry })
+          : oneShotGuideUi.update({
+              status: 'suggestions',
+              mode: 'suggestWindow',
+              suggestions: [
+                { id: 's1', title: pick('Switch to Dusk theme', '切换为日落配色', 'Cambiar a tema Atardecer'), prompt: t('把配色换成日落') },
+                { id: 's2', title: pick('Circle Favorite button', '圈出收藏按钮', 'Marcar botón Favorito'), prompt: t('圈出收藏按钮') },
+              ],
+              language: en ? 'en' : 'zh',
+            }),
+      onFromSelection: ({ entry }) =>
+        native
+          ? call('oneShotGuide', { action: 'fromSelection', entry })
+          : oneShotGuideUi.update({
+              status: 'suggestions',
+              mode: 'fromSelection',
+              suggestions: [
+                { id: 'sel1', title: pick('Create calendar draft', '生成日历草稿', 'Crear borrador de calendario'), prompt: 'calendar' },
+              ],
+              language: en ? 'en' : 'zh',
+            }),
+      onSelectSuggestion: (item) => {
+        if (native) return call('oneShotGuide', { action: 'chooseSuggestion', id: item.id })
+        if (item.prompt === 'calendar') openCalendarDraftPreview()
+        else if (item.prompt) void submit(item.prompt)
+      },
+      onResume: () => (native ? call('oneShotGuide', { action: 'resume' }) : null),
+      onStop: ({ reason } = {}) => {
+        if (native) void call('oneShotGuide', { action: 'stop', reason }).catch(() => {})
+        $('oneShotGuideSlot').hidden = true
+      },
+    })
+  }
+  for (const id of ['oneShotToggle', 'studioGuideBtn']) {
+    if ($(id)) {
+      $(id).onclick = () => {
+        const slot = $('oneShotGuideSlot')
+        if (!slot) return
+        slot.hidden = !slot.hidden
+        if (!slot.hidden) {
+          oneShotGuideUi?.update?.({
+            status: 'ready',
+            language: en ? 'en' : 'zh',
+            compact: shellMode === 'capsule',
+            authorized: Boolean(cfg.desktop || !native),
+            hasSelection: !$('selectionPreview').hidden || Boolean(field.value.trim()),
+          })
+        }
+      }
+    }
+  }
+
+  // 11. Microphone readiness status
+  if ($('micStatusHost')) {
+    micStatusUi = mountMicStatus($('micStatusHost'), {
+      lang: en ? 'en' : 'zh',
+      onReconnect: () => void listen(),
+      onUseDefault: () => {
+        micDeviceId = ''
+        saveMicDeviceId('')
+        if ($('micDevice')) $('micDevice').value = ''
+        void listen()
+      },
+      onStop: () => void call('mic', false).catch(report),
+    })
+    $('micStatusHost').hidden = true
+  }
+
+  // 12. Document tools (inline & dialog)
+  if ($('documentToolsMount')) {
+    const docCall = native
+      ? (action, payload) => call('documentTools', { action, ...payload })
+      : createOfflineDocToolsCall()
+    docToolsUi = mountDocumentTools($('documentToolsMount'), {
+      call: docCall,
+      autoCheck: Boolean(native),
+      onError: (err) => report(err),
+      onSaved: ({ primaryPath }) => {
+        if (primaryPath) {
+          render({
+            phase: 'done',
+            text: pick(`Saved copy: ${primaryPath}`, `已另存副本：${primaryPath}`, `Copia guardada: ${primaryPath}`),
+          })
+        }
+      },
+    })
+  }
+  for (const id of ['openDocToolsDialogBtn', 'deskDocTools', 'studioDocsBtn']) {
+    if ($(id)) $(id).onclick = () => openDocumentTools()
+  }
+
+  // 13. Calendar draft preview
+  for (const id of ['openCalendarPreviewBtn', 'deskCalendar', 'studioCalendarBtn']) {
+    if ($(id)) $(id).onclick = () => openCalendarDraftPreview()
+  }
+
+  // 14. Mac background & isolated workflow buttons
+  if ($('diagnoseMacBgBtn')) {
+    $('diagnoseMacBgBtn').onclick = async () => {
+      if (!native) return
+      try {
+        const res = await call('macBackground', { action: 'diagnose' })
+        refreshMacBackground(res)
+      } catch (e) {
+        report(e)
+      }
+    }
+  }
+  if ($('startIsolatedAgenda')) {
+    $('startIsolatedAgenda').onclick = () => {
+      closeSettings()
+      if (native) call('isolatedWorkflow', { action: 'start', workflow: 'agenda' }).catch(report)
+    }
+  }
+  if ($('startIsolatedQuotes')) {
+    $('startIsolatedQuotes').onclick = () => {
+      closeSettings()
+      if (native) call('isolatedWorkflow', { action: 'start', workflow: 'quotes' }).catch(report)
+    }
+  }
+
+  // 15. Setup journey, update sources, offline update, diagnostics
+  if ($('setupJourneyHost')) {
+    const setupCallbacks = native
+      ? createSkyCallbacks((op, data) => call(op, data))
+      : {
+          startOfflineTrial: () => {
+            closeSettings()
+            $('runDemo')?.click()
+            return Promise.resolve({ ok: true })
+          },
+          openPractice: () => {
+            closeSettings()
+            return Promise.resolve({ ok: true })
+          },
+          exportDiagnostics: () => Promise.resolve({ saved: false, summary: 'Offline browser practice mode' }),
+        }
+    setupJourneyUi = mountSetupJourney($('setupJourneyHost'), {
+      ...setupCallbacks,
+      initialState: {
+        lang: en ? 'en' : 'zh',
+        platform: caps.platform || 'web',
+        offline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
+        hotkey: caps.hotkey,
+        shortcutConflicts: caps.shortcutConflicts,
+        updater: updateState,
+      },
+      openPractice: () => {
+        closeSettings()
+        if (native) call('openPractice').catch(() => {})
+      },
+      connectModel: () => {
+        if (native && launch) {
+          closeSettings()
+          launch.show(true, 'desktop')
+        } else {
+          openSettingsAt('models', $('modelHelp'))
+        }
+      },
+      onDismiss: () => {
+        if ($('setupJourneyBox')) $('setupJourneyBox').open = false
+      },
+      onComplete: () => {
+        if ($('setupJourneyBox')) $('setupJourneyBox').open = false
+      },
+    })
+  }
+  if ($('welcomeSetupJourney')) {
+    $('welcomeSetupJourney').onclick = () => {
+      openSettingsAt('general', $('setupJourneyBox'))
+    }
+  }
+  if ($('cancelUpdateBtn')) {
+    $('cancelUpdateBtn').onclick = () => {
+      if (native) call('cancelUpdate', { discardPartial: false }).then(refreshUpdate).catch(report)
+    }
+  }
+  if ($('updateSourceSelect')) {
+    $('updateSourceSelect').onchange = () => {
+      if (native && $('updateSourceSelect').value) {
+        call('setUpdateSource', { sourceId: $('updateSourceSelect').value }).then(refreshUpdate).catch(report)
+      }
+    }
+  }
+  if ($('importOfflineUpdateBtn')) {
+    $('importOfflineUpdateBtn').onclick = () => {
+      if (native) call('importOfflineUpdate', {}).then(refreshUpdate).catch(report)
+    }
+  }
+  if ($('acknowledgeUpgradeBtn')) {
+    $('acknowledgeUpgradeBtn').onclick = () => {
+      if (native) call('acknowledgeUpgrade').then(refreshUpdate).catch(report)
+      if ($('upgradeNoticeBanner')) $('upgradeNoticeBanner').hidden = true
+    }
+  }
+  if ($('previewDiagnosticsBtn')) {
+    $('previewDiagnosticsBtn').onclick = async () => {
+      const out = $('diagnosticsSummary')
+      if (!out) return
+      try {
+        if (native) {
+          const res = await call('diagnosticsRedacted')
+          out.textContent = res?.summary || JSON.stringify(res || {})
+        } else {
+          out.textContent = pick(
+            `Browser practice mode · lang=${lang} · theme=${document.documentElement.dataset.theme} · shell=${shellMode}`,
+            `浏览器离线练习模式 · 语言=${lang} · 主题=${document.documentElement.dataset.theme} · 形态=${shellMode}`,
+            `Modo práctica navegador · idioma=${lang} · tema=${document.documentElement.dataset.theme} · modo=${shellMode}`,
+          )
+        }
+        out.hidden = false
+      } catch (e) {
+        report(e)
+      }
+    }
+  }
+  if ($('exportDiagnosticsBtn')) {
+    $('exportDiagnosticsBtn').onclick = async () => {
+      const out = $('diagnosticsSummary')
+      try {
+        if (native) {
+          const res = await call('exportDiagnostics')
+          if (out) {
+            out.textContent = res?.saved
+              ? pick(`Diagnostics exported: ${res.filePath}`, `已导出脱敏诊断：${res.filePath}`, `Diagnóstico exportado: ${res.filePath}`)
+              : pick('Diagnostics export cancelled.', '已取消导出诊断。', 'Exportación cancelada.')
+            out.hidden = false
+          }
+        } else if (out) {
+          out.textContent = t('当前离线浏览器模式仅展示只读演示，桌面端支持完整操作。')
+          out.hidden = false
+        }
+      } catch (e) {
+        report(e)
+      }
+    }
+  }
+  window.addEventListener('online', () => setupJourneyUi?.update?.({ offline: false }))
+  window.addEventListener('offline', () => setupJourneyUi?.update?.({ offline: true }))
+
+  // 16. Model reasoning effort & local dual status
+  if ($('modelEffortMount')) {
+    modelEffortUi = mountModelEffort($('modelEffortMount'), {
+      locale: en ? 'en' : 'zh',
+      onChange: (requested) => {
+        if (native) return call('setModelEffort', { requested }).then((st) => modelEffortUi?.update?.(st)).catch(report)
+        modelEffortUi?.update?.({ requested, effective: requested === 'auto' ? 'medium' : requested })
+      },
+      onRetryHealth: () => {
+        if (native) return call('resetLocalDualHealth').then((st) => modelEffortUi?.update?.(st)).catch(report)
+      },
+      // interfaces.md contract: mountModelEffort expects listen(channel, fn)
+      listen: (channel, fn) => (native ? native.listen((op, data) => { if (op === channel) fn(data) }) : () => {}),
+    })
+    if (!native) {
+      modelEffortUi.update({
+        supported: false,
+        options: [],
+        requested: 'auto',
+        effective: null,
+        local: true,
+        model: 'local',
+        reason: 'unsupported-provider',
+      })
+    }
+  }
+
+  // Unified cleanup on window unload
+  window.addEventListener(
+    'beforeunload',
+    () => {
+      yieldNotice?.dispose?.()
+      progressBubble?.dispose?.()
+      capsuleShellUi?.dispose?.()
+      qaCapsuleUi?.dispose?.()
+      qaFillCardUi?.dispose?.()
+      qaPanelUi?.dispose?.()
+      prefsPanelUi?.dispose?.()
+      prefsProposalUi?.dispose?.()
+      appPolicyUi?.dispose?.()
+      companionUi?.dispose?.()
+      companionPreviewUi?.dispose?.()
+      oneShotGuideUi?.dispose?.()
+      micStatusUi?.dispose?.()
+      docToolsUi?.dispose?.()
+      setupJourneyUi?.dispose?.()
+      modelEffortUi?.dispose?.()
+      activeDocToolsDialog?.dispose?.()
+      activeCalendarDialog?.dispose?.()
+      disposeMicWatch?.()
+    },
+    { once: true },
+  )
+}
 refresh()
 document.body.dataset.ready = 'yes'

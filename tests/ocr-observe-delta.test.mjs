@@ -75,9 +75,18 @@ test('small encoded patch stays delta and describes acknowledged base',async()=>
 
 test('old clients retain the exact original shape without decoding', async () => {
  const server=createMcpServer({bridge:null,capture:async()=>png,ocr:{scan:async()=>[]},deltaCodec:{decode:async()=>{throw Error('must not decode')}}})
- const expected={content:[{type:'image',mimeType:'image/png',data:'AAAA'},{type:'text',text:JSON.stringify({source:'native',captureScope:'full-screen',mimeType:'image/png',ocr:[]},null,2)}]}
- assert.deepEqual(await server.runTool('skydive_observe',{include_ocr:true}),expected)
- assert.deepEqual(await server.runTool('skydive_observe',{include_ocr:true,frame_delta:false}),expected)
+ for(const args of [{include_ocr:true},{include_ocr:true,frame_delta:false}]){
+  const result=await server.runTool('skydive_observe',args)
+  assert.deepEqual(result.content[0],{type:'image',mimeType:'image/png',data:'AAAA'})
+  const meta=JSON.parse(result.content[1].text)
+  assert.equal(meta.source,'native')
+  assert.equal(meta.captureScope,'full-screen')
+  assert.equal(meta.mimeType,'image/png')
+  assert.deepEqual(meta.ocr,[])
+  assert.equal(meta.frame_delta,undefined)
+  assert.equal(meta.privacy.scope.mode,'standalone-cli')
+  assert.equal(meta.privacy.scope.guiPolicyEnforced,false)
+ }
 })
 test('decode failure falls back to the original full result', async () => {
  const server=createMcpServer({bridge:null,capture:async()=>png,ocr:{scan:async()=>[]},deltaCodec:{decode:async()=>{throw Error('missing optional local codec')}}})

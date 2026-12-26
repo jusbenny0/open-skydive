@@ -1,0 +1,100 @@
+{
+  "fixtureVersion": 1,
+  "description": "Shared desktop task fixtures for comparing serialized fixed-effort vs concurrent multi-slot adaptive-effort dual-brain execution under identical authorization policies.",
+  "calibratedFrom": "Valen-Team/open-skydive#351 (scaled down 1:25 for deterministic offline replay; real local live mode uses actual wall-clock latency)",
+  "latencyModelMs": {
+    "planner": {
+      "off": 48,
+      "low": 78,
+      "medium": 165,
+      "high": 260
+    },
+    "decision": {
+      "speech": 22,
+      "target": 46,
+      "risk": 26,
+      "step_done": 30
+    },
+    "approvalWait": 35
+  },
+  "scenarios": [
+    {
+      "id": "simple-click-active-tab",
+      "class": "simple",
+      "goal": "点击 Active 标签",
+      "unit": true,
+      "requiresThinking": false,
+      "steps": [
+        {
+          "action": { "name": "click", "x": 320, "y": 180, "expectedEffect": "Active tab is selected" },
+          "risk": "low",
+          "needsApproval": false,
+          "target": { "id": "tab-active", "name": "Active", "x": 320, "y": 180 }
+        }
+      ]
+    },
+    {
+      "id": "simple-focus-search",
+      "class": "simple",
+      "goal": "点击搜索框",
+      "unit": true,
+      "requiresThinking": false,
+      "steps": [
+        {
+          "action": { "name": "click", "x": 520, "y": 110, "expectedEffect": "Search input focused" },
+          "risk": "low",
+          "needsApproval": false,
+          "target": { "id": "search-box", "name": "Search", "x": 520, "y": 110 }
+        }
+      ]
+    },
+    {
+      "id": "complex-settings-theme",
+      "class": "complex",
+      "goal": "打开设置然后切换到外观并选择深色主题",
+      "unit": false,
+      "requiresThinking": true,
+      "steps": [
+        {
+          "action": { "name": "click", "x": 140, "y": 240, "expectedEffect": "Appearance panel opens" },
+          "risk": "low",
+          "needsApproval": false,
+          "target": { "id": "appearance", "name": "Appearance", "x": 140, "y": 240 }
+        },
+        {
+          "action": { "name": "click", "x": 460, "y": 360, "expectedEffect": "Dark theme enabled" },
+          "risk": "low",
+          "needsApproval": false,
+          "target": { "id": "dark-theme", "name": "Dark", "x": 460, "y": 360 }
+        }
+      ]
+    },
+    {
+      "id": "complex-draft-and-send",
+      "class": "complex",
+      "goal": "打开设计群然后输入进度已更新并发送",
+      "unit": false,
+      "requiresThinking": true,
+      "steps": [
+        {
+          "action": { "name": "click", "x": 220, "y": 420, "expectedEffect": "Composer focused" },
+          "risk": "low",
+          "needsApproval": false,
+          "target": { "id": "composer", "name": "Message", "x": 220, "y": 420 }
+        },
+        {
+          "action": {
+            "name": "click",
+            "x": 780,
+            "y": 420,
+            "messageReview": { "recipient": "设计群", "text": "进度已更新" },
+            "expectedEffect": "Message sent"
+          },
+          "risk": "needs_review",
+          "needsApproval": true,
+          "target": { "id": "send-btn", "name": "Send", "x": 780, "y": 420 }
+        }
+      ]
+    }
+  ]
+}

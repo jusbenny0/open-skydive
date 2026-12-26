@@ -24,6 +24,24 @@ import { fileURLToPath } from 'node:url'
 import { modelName } from '../desktop/speech.mjs'
 import { root, manifest, sha256, stageApp, verifyElectron } from './stage-app.mjs'
 
+export function macosInfoPlistStrings(version = manifest.version, id = 'org.valenteam.open-skydive') {
+  return {
+    CFBundleName: 'Open Skydive',
+    CFBundleDisplayName: 'Open Skydive',
+    CFBundleIdentifier: id,
+    CFBundleShortVersionString: version,
+    CFBundleVersion: version,
+    NSMicrophoneUsageDescription: 'Transcribe your spoken instructions when you turn on the microphone.',
+    NSScreenCaptureUsageDescription: 'Open Skydive looks at your screen to help you use your Mac.',
+    NSCalendarsUsageDescription: 'Create calendar events that you review and approve in Open Skydive.',
+    NSCalendarsFullAccessUsageDescription:
+      'List your writable calendars, check for duplicates, and create events that you review and approve in Open Skydive.',
+    NSRemindersUsageDescription: 'Create reminders that you review and approve in Open Skydive.',
+    NSRemindersFullAccessUsageDescription:
+      'List your reminder lists, check for duplicates, and create reminders that you review and approve in Open Skydive.',
+  }
+}
+
 export function parseBuildArgs(argv = []) {
   const positional = []
   let check = false
@@ -189,15 +207,7 @@ async function runCli() {
     unlinkSync(join(resources, 'default_app.asar'))
     const files = stageApp(target, app, { withVoice, resourcesDir: resources })
     copy(icon, join(resources, 'electron.icns'))
-    for (const [k, v] of Object.entries({
-      CFBundleName: 'Open Skydive',
-      CFBundleDisplayName: 'Open Skydive',
-      CFBundleIdentifier: id,
-      CFBundleShortVersionString: version,
-      CFBundleVersion: version,
-      NSMicrophoneUsageDescription: 'Transcribe your spoken instructions when you turn on the microphone.',
-      NSScreenCaptureUsageDescription: 'Open Skydive looks at your screen to help you use your Mac.',
-    }))
+    for (const [k, v] of Object.entries(macosInfoPlistStrings(version, id)))
       exec('plutil', ['-replace', k, '-string', v, plist])
     for (const key of [
       'NSCameraUsageDescription',

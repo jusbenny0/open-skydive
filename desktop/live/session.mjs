@@ -398,8 +398,12 @@ export class LiveSession {
           // before a transcript can change the paused request.
           if (this.liveGoal?.paused) {
             const pending = this.liveGoal.pendingSpeech
-            this.liveGoal.pendingSpeech = pending?.finished === false ? { ...pending, ended: false } : { text: '' }
-            this.liveGoal.readyToContinue = false
+            // A delayed final fragment can complete the edit, but cannot
+            // authorize a compound resume across two speech onsets.
+            this.liveGoal.pendingSpeech = pending?.finished === false
+              ? { ...pending, ended: false, crossedSilence: true }
+              : { text: '' }
+            this.#waitForTranscript()
           }
         }
       } else if (speech.samplesAfterEdit !== undefined) {
@@ -602,8 +606,8 @@ export class LiveSession {
     if (this.#followUp && event.voiceActivity?.type === 'ACTIVITY_START') {
       const start = audioSeconds(event.voiceActivity.audioOffset)
       if (start === null || start >= (this.#speechStart ?? this.#speechEnd ?? 0)) {
-        this.#followUp.waitForTranscript()
         if (start !== null) this.#speechStart = start
+        this.#waitForTranscript()
       }
     }
 
@@ -614,6 +618,11 @@ export class LiveSession {
     if (event.toolCall && this.ready) {
       this.#handleToolCall(event.toolCall, sessionId)
     }
+  }
+
+  #waitForTranscript() {
+    this.#followUp?.waitForTranscript()
+    if (this.liveGoal?.cancelResume()) this.#emitState()
   }
 
   #hearInput({ text = '', finished }) {
@@ -628,25 +637,35 @@ export class LiveSession {
     const pending = goal.pendingSpeech
     // Without silence, only a separate Continue backed by fresh audio
     // can discard the prefix of an unmarked correction.
-    const separate = pending?.samplesAfterEdit >= BARGE_IN_MIN_SAMPLES && continuation.test(text.trim())
+    const separate = goal.revision && !pending?.crossedSilence && pending?.samplesAfterEdit >= BARGE_IN_MIN_SAMPLES &&
+      continuation.test(text.trim())
     if (!separate) text = (pending?.text ?? '') + text
     goal.pendingSpeech = null
     if (goal.paused && text.length > 200) return
     if (finished === false) {
-      goal.pendingSpeech = { text: text.slice(0, 200), finished, ended: pending?.ended }
+      // Do not carry samplesAfterEdit past an interim clause such as "do not".
+      goal.pendingSpeech = {
+        text: text.slice(0, 200), finished, ended: pending?.ended, crossedSilence: pending?.crossedSilence,
+      }
       return
     }
     if (!text.trim()) return
     goal.awaitingSpeech = false
     const revision = goal.revision
-    if (goal.hear(text, this.handlers)) {
+    if (goal.hear(text, this.handlers, { final: finished === true && !pending?.crossedSilence })) {
       this.#followUp = new LiveFollowUpGuard()
       this.#advanceTurn()
       this.handlers.onFreshFrame?.()
     } else if (finished === undefined && (goal.paused ? goal.revision : goal.goal) !== '[redacted]') {
-      const question = goal.paused && questionKind(text)
-      goal.pendingSpeech = { text: text.slice(0, 200), ended: pending?.ended || Boolean(question) }
-      if (goal.paused && goal.revision !== revision) goal.pendingSpeech.samplesAfterEdit = 0
+      // A rejected Continue ends the phrase. Keep valid edits buffered:
+      // Gemini may still append a question ending after "继续" or "resume".
+      const changed = goal.paused && goal.revision !== revision
+      const question = !(changed && goal.revision) && questionKind(text)
+      const ended = goal.paused && (continuation.test(text.trim()) || question)
+      goal.pendingSpeech = {
+        text: text.slice(0, 200), ended: pending?.ended || Boolean(ended), crossedSilence: pending?.crossedSilence,
+      }
+      if (changed) goal.pendingSpeech.samplesAfterEdit = 0
     }
     this.#emitState()
   }
@@ -666,7 +685,7 @@ export class LiveSession {
       return
     }
     if (input.finished === false) {
-      this.#followUp.waitForTranscript()
+      this.#waitForTranscript()
       this.#hearInput(input)
       return
     }
@@ -675,7 +694,8 @@ export class LiveSession {
     if (start !== null && this.#speechStart !== null && this.#speechEnd !== null && !this.#followUp.interrupted) {
       this.#followUp.beginInput()
     }
-    const intent = this.#followUp.transcript(text)
+    const isFinal = input.finished === true && !this.liveGoal?.pendingSpeech?.crossedSilence
+    const intent = this.#followUp.transcript(text, { final: isFinal })
     this.#hearInput(input)
     if (end !== null) this.#speechEnd = end
     // A stray untimed fragment may belong to the preceding utterance. A
@@ -692,7 +712,7 @@ export class LiveSession {
     // Interim prefixes like "Wait" can become a command. Standard Gemini
     // inputTranscription messages do not require a finished flag.
     const interim = content.interimInputTranscription?.text
-    if (typeof interim === 'string' && interim.trim()) this.#followUp?.waitForTranscript()
+    if (typeof interim === 'string' && interim.trim()) this.#waitForTranscript()
     if (typeof content.inputTranscription?.text === 'string' && content.inputTranscription.text.trim()) {
       const text = content.inputTranscription.text.trim()
       if (this.#followUp) this.#observeInput(content.inputTranscription, text)

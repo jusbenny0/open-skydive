@@ -1,0 +1,58 @@
+{
+  "pagination": {
+    "focus": "browser:main",
+    "button": { "name": "click", "x": 940, "y": 390 },
+    "pages": [
+      { "frameHash": "page-1", "url": "https://docs.example.test/items?page=1" },
+      { "frameHash": "page-2", "url": "https://docs.example.test/items?page=2" },
+      { "frameHash": "page-3", "url": "https://docs.example.test/items?page=3" },
+      { "frameHash": "page-4", "url": "https://docs.example.test/items?page=4" },
+      { "frameHash": "page-5", "url": "https://docs.example.test/items?page=5" }
+    ]
+  },
+  "focusAndType": {
+    "focus": "app:notes",
+    "fieldClick": { "name": "click", "x": 420, "y": 260 },
+    "selectAll": { "name": "key", "key": "primary+a" },
+    "typeAction": { "name": "type", "text": "Q4 Budget Summary" }
+  },
+  "microAdjustCoords": {
+    "focus": "app:settings",
+    "frameHash": "settings-static",
+    "attempts": [
+      { "name": "click", "x": 500, "y": 300 },
+      { "name": "click", "x": 514, "y": 308 },
+      { "name": "click", "x": 492, "y": 315 }
+    ]
+  },
+  "abClickLoop": {
+    "focus": "app:tabs",
+    "a1": { "name": "click", "x": 220, "y": 140 },
+    "b1": { "name": "click", "x": 620, "y": 140 },
+    "a2": { "name": "click", "x": 228, "y": 144 },
+    "b2": { "name": "click", "x": 615, "y": 138 }
+  },
+  "redirectLoop": {
+    "focus": "browser:sso",
+    "hops": [
+      { "url": "https://portal.example.test/dashboard", "redirected": false },
+      { "url": "https://sso.example.test/login?next=%2Fdashboard", "redirected": true },
+      { "url": "https://portal.example.test/dashboard", "redirected": true },
+      { "url": "https://sso.example.test/login?next=%2Fdashboard", "redirected": true }
+    ]
+  },
+  "stableFormBatch": {
+    "focus": "browser:form",
+    "fields": [
+      { "name": "Full Name", "x": 220, "y": 220, "text": "Lin Wei" },
+      { "name": "Department", "x": 220, "y": 460, "text": "Research" },
+      { "name": "City", "x": 720, "y": 220, "text": "Shanghai" },
+      { "name": "Role", "x": 720, "y": 460, "text": "Engineer" }
+    ],
+    "simulatedModelLatencyMs": 420,
+    "simulatedVerifyLatencyMs": 18,
+    "simulatedDispatchLatencyMs": 12,
+    "simulatedApprovalWaitMs": 350,
+    "tokensPerRequest": { "input": 1450, "output": 85 }
+  }
+}

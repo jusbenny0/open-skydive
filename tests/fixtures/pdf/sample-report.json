@@ -1,0 +1,32 @@
+{
+  "title": "工作室日程与双语总结 / Studio Schedule Report",
+  "subtitle": "2026 Q4 · 实用色彩理论 Practical Color Theory",
+  "author": "Open Skydive",
+  "language": "zh-CN",
+  "sections": [
+    {
+      "heading": "一、日程安排 / Schedule Overview",
+      "paragraphs": [
+        "本次工作坊共安排两间教室，时长 90 分钟，支持本地中英文报告导出与无损文字提取。Two rooms are available for a 90-minute Practical Color Theory workshop."
+      ],
+      "bullets": [
+        "上午场 Morning session：09:30 · Studio 2 北翼 North wing · 12 seats",
+        "晚间场 Evening session：17:00 · Studio 1 南翼 South wing · 30 seats",
+        "当前已报名 10 位参与者（10 participants registered），两间教室均满足容量要求。"
+      ],
+      "table": {
+        "headers": ["场次 Session", "时间 Time", "教室 Room", "席位 Seats"],
+        "rows": [
+          ["上午场 Morning", "09:30", "Studio 2 · North wing", "12 seats"],
+          ["晚间场 Evening", "17:00", "Studio 1 · South wing", "30 seats"]
+        ]
+      }
+    },
+    {
+      "heading": "二、本地处理说明 / Local Processing Notes",
+      "paragraphs": [
+        "所有 PDF 读取、页段抽取、顺序合并、拆分与中文导出均在本地完成，无需上传原件。导出阶段会核验本地字体的嵌入许可（OS/2 fsType）与全量字形覆盖，并重开输出文件复核页数、顺序、嵌入字体与中文可提取性。"
+      ]
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { parseCorrectionWithContinue } from '../../src/follow-up.mjs'
 import { expectsLabel, planLocal, shortcut } from '../../src/local.mjs'
 import { changeIntent, hasQuestionEnding, questionKind, requestClauses } from '../../src/paused-questions.mjs'
 import { vetoSpeech } from '../voice-flow.mjs'
@@ -16,6 +17,10 @@ const questionAuxiliaries = new Set([...auxiliaries, 'do', 'does', 'did', 'are',
 const subjects = new Set(['i', 'you', 'it', 'we', 'they', 'this', 'that'])
 const questionWords = new Set(['what', 'which', 'who', 'whose', 'whether'])
 const indefiniteTargets = new Set(['any', 'anything', 'anywhere', 'everything', 'nothing', 'something', 'now', 'yet', 'again'])
+
+export function isIndefiniteTarget(label) {
+  return indefiniteTargets.has(label.toLowerCase())
+}
 
 function explicitRequest(command) {
   if (unfinished(command) || /\b(?:the|a|an|and|to|for|or)$|切换到$/i.test(command)) return false
@@ -73,7 +78,7 @@ function spokenQuestion(part, index) {
 function selectionLabel(value) {
   if (!value) return
   const target = value.trim().normalize('NFKC')
-  if (indefiniteTargets.has(target.toLowerCase())) return
+  if (isIndefiniteTarget(target)) return
   const label = /^[a-z]+$/i.test(target) ? voiceLabel('click ' + target) : voiceIntent('点击' + target)
   return label?.label.toLowerCase()
 }
@@ -96,7 +101,16 @@ function maskControlLabel(clause) {
   return expectsLabel(masked.split(' ', 1)[0]) ? masked.replaceAll('""', 'label') : masked
 }
 
-function classifySpeech(text, paused) {
+function classifySpeech(text, paused, { final = false } = {}) {
+  // Only a completed final utterance may release a paused Live turn via one-breath
+  // correction + continue; unmarked fragments can still end in a question.
+  if (paused && final) {
+    const combined = parseCorrectionWithContinue(text)
+    if (combined) {
+      const inner = classifySpeech(combined.rawCorrection, true)
+      if (inner === 'correction' || inner === 'request') return 'correction'
+    }
+  }
   // A polite wrapper can be a question even when the request inside it
   // is an imperative. Only strip its ending when there is such a wrapper.
   const phrase = text.trim().replace(/\s+/g, ' ')
@@ -184,8 +198,8 @@ export class LiveFollowUpGuard {
     if (this.#state === 'idle') this.#state = 'pending'
   }
 
-  transcript(text) {
-    const intent = classifySpeech(text, this.#state === 'waiting' || this.#state === 'question')
+  transcript(text, { final = false } = {}) {
+    const intent = classifySpeech(text, this.#state === 'waiting' || this.#state === 'question', { final })
     this.#observeIntent(intent, text)
     return intent
   }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { toPoint } from '../src/actions.mjs'
 import { clearPanelPosition, maskScreenRect, panelCornerPosition, panelPointsFor, viewport } from '../src/viewport.mjs'
-import { snapshot, snapshotWithMeta, targetPadding } from '../desktop/capture.mjs'
+import { snapshot, snapshotWithMeta, targetPadding, selectDisplaySource } from '../desktop/capture.mjs'
 import { textPlan } from '../desktop/text-model.mjs'
 import { requestText, withScreenshotCoordinates } from '../desktop/vision.mjs'
 
@@ -241,6 +241,44 @@ test('a truncated display ID never selects an ambiguous, stale or non-X11 screen
   await reject([display], [source], 'linux', 'wayland-portal')
   await reject([display], [source], 'darwin')
   await reject([display], [source], 'win32')
+})
+
+test('X11 matches truncated display IDs across multiple displays only when every pair is unique', () => {
+  const size = { width: 1920, height: 1080 }
+  const left = { id: 2785062953156674, size, scaleFactor: 1, bounds: { x: 0, y: 0, ...size } }
+  const right = { id: 1288491423367890, size, scaleFactor: 1, bounds: { x: 1920, y: 0, ...size } }
+  const a = { id: 'screen:1:0', display_id: '66' }
+  const b = { id: 'screen:2:0', display_id: '1234567890' }
+  const pick = (sources, display, displays = [left, right], x11 = true) =>
+    selectDisplaySource(sources, display, () => displays, { x11 })
+
+  for (const sources of [[a, b], [b, a]]) {
+    assert.equal(pick(sources, left), a)
+    assert.equal(pick(sources, right), b)
+  }
+  // An ID that fits in 32 bits still matches exactly next to a truncated one.
+  const small = { ...left, id: 66 }
+  assert.equal(pick([a, b], right, [small, right]), b)
+  assert.equal(pick([a, b], small, [small, right]), a)
+  assert.equal(pick([a, b], small, [small, left]), null)
+  assert.equal(pick([a, b], left, [small, left]), null)
+  assert.equal(pick([a, b], small, [{ ...small, scaleFactor: 2 }, right]), null)
+  assert.equal(pick([a, b], small, [small, null]), null)
+  assert.equal(pick([a, b], small, [small, left], false), a)
+  const unnamed = { ...b, display_id: '' }
+  assert.equal(pick([a, unnamed], small, [small, right]), a)
+  assert.equal(pick([a, unnamed], right, [small, right]), unnamed)
+  assert.equal(pick([a, unnamed], small, [small, left]), null)
+  assert.equal(pick([a, unnamed], left, [small, left]), null)
+
+  const collision = { ...left, id: right.id + 2 ** 32 }
+  assert.equal(pick([a, b], right, [collision, right]), null)
+  assert.equal(pick([b, { ...b, id: 'screen:3:0' }], right), null)
+  assert.equal(pick([{ ...a, display_id: '67' }, b], right), null)
+  assert.equal(pick([a, b], right, [left, right, { ...left, id: 5 }]), null)
+  assert.equal(pick([a, b], right, [left, { ...right, id: 5 }]), null)
+  assert.equal(pick([a, b], right, [left, { ...right, bounds: left.bounds }]), null)
+  assert.equal(pick([a, b], right, [left, right], false), null)
 })
 
 test('snapshot requests scaled HiDPI thumbnailSize and preserves full physical pixels in crops', async () => {

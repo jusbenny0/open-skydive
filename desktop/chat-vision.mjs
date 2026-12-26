@@ -293,9 +293,13 @@ export async function planChatVision(provider, task, image, signal, send = fetch
   if (key) headers.Authorization = 'Bearer ' + key
   const deepseek = isDeepSeekVisionModel(model)
   const shortReview = (task.reviewing || task.verifyingGoal) && deepseek
-  const { signal: combined, expiresAt } = planDeadline(signal)
+  const effortResolution = task.effortResolution ?? null
+  const { signal: combined, expiresAt } = planDeadline(
+    signal,
+    Number.isFinite(effortResolution?.timeoutMs) ? effortResolution.timeoutMs : 45000,
+  )
   const bounds = process.env.SKYDIVE_UI_CARD_URL ? await paintBounds(task, url, combined, send) : null
-  if (send === fetch && isLoopbackUrl(url) && process.env.SKYDIVE_WS_HUB)
+  if ((send === fetch || send?.isConnectionPool) && isLoopbackUrl(url) && process.env.SKYDIVE_WS_HUB)
     send = localHubSend(process.env.SKYDIVE_WS_HUB, url)
   const mapCanvas = bounds ? (a) => deskCanvasToScreen(a, bounds) : undefined
   const prompt = plannerInstructions(task) + (bounds ? '\n' + canvasInstructions : '')
@@ -321,10 +325,26 @@ export async function planChatVision(provider, task, image, signal, send = fetch
       },
     ],
   }
-  const optionalParams = deepseek ? ['thinking', 'reasoning_effort', 'response_format'] : undefined
+  const appliedEffortKeys = []
+  if (effortResolution?.supported && effortResolution.applied && effortResolution.params) {
+    for (const [k, v] of Object.entries(effortResolution.params)) {
+      if (k === 'model' || k === 'messages') continue
+      baseBody[k] = v && typeof v === 'object' && !Array.isArray(v) ? { ...v } : v
+      appliedEffortKeys.push(k)
+    }
+  }
+  const effortOptional = effortResolution?.optionalParams?.length
+    ? effortResolution.optionalParams
+    : appliedEffortKeys
+  const optionalParamsList = [
+    ...(deepseek ? ['thinking', 'reasoning_effort', 'response_format'] : []),
+    ...effortOptional,
+  ]
+  const optionalParams = optionalParamsList.length ? [...new Set(optionalParamsList)] : undefined
   const verify = deskVerifyWanted(task)
   if (verify) headers['X-Desk-Paths'] = '2'
   let retriedCanvas = false
+  let retriedEffort = false
   let maxTokens = baseBody.max_tokens
   let buffered = false
   let retriedLength = false
@@ -369,6 +389,11 @@ export async function planChatVision(provider, task, image, signal, send = fetch
       throw Error(e.name === 'TimeoutError' ? '模型 45 秒内没有响应' : '模型连接失败，请检查网络和基础地址')
     }
     signal?.throwIfAborted()
+    if (!res.ok && (res.status === 400 || res.status === 422) && !retriedEffort && effortOptional.some((k) => Object.hasOwn(baseBody, k))) {
+      retriedEffort = true
+      for (const key of effortOptional) delete baseBody[key]
+      continue
+    }
     if (!res.ok) throw Error('模型请求失败 (HTTP ' + res.status + ')，请检查模型名称、权限和额度')
     const choice = data?.choices?.[0]
     const rawFinish = choice?.finish_reason

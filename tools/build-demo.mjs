@@ -17,12 +17,17 @@ const bundle = async (entry) =>
     })
   ).outputFiles[0].text
 const js = await bundle('ui/app.mjs')
-const style = await bundle('ui/style.css')
 const hash = createHash('sha256').update(js).digest('base64')
 const license = await readFile('LICENSE', 'utf8')
-const html = (await readFile('ui/index.html', 'utf8'))
-  .replace('<!doctype html>', () => `<!doctype html>\n<!-- Open Skydive\n${license}-->\n`)
-  .replace('<link rel="stylesheet" href="./style.css">', () => '<style>' + style + '</style>')
+let html = (await readFile('ui/index.html', 'utf8')).replace(
+  '<!doctype html>',
+  () => `<!doctype html>\n<!-- Open Skydive\n${license}-->\n`,
+)
+for (const [tag, file] of [...html.matchAll(/<link rel="stylesheet" href="\.\/([\w.-]+\.css)">/g)]) {
+  const css = await bundle('ui/' + file)
+  html = html.replace(tag, () => '<style>' + css + '</style>')
+}
+html = html
   .replace(
     '<script type="module" src="./app.mjs"></script>',
     () => '<script type="module">' + js + '</script>',

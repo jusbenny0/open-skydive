@@ -80,8 +80,10 @@ export {
 
 export const modelFiles = zipformerModelFiles
 
+// Allow a breath between clauses in normal Zipformer dictation. Fast mode
+// shares its shorter endpoint with the speculative short-command decoder.
 export function endpointSilence(speed) {
-  return speed === 'fast' ? 0.4 : 0.55
+  return speed === 'fast' ? 0.4 : 0.9
 }
 
 const rate = 16000

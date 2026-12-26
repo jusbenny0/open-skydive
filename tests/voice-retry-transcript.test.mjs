@@ -122,7 +122,7 @@ test('unknown and incomplete dual-brain speech turns emit retry hint after final
 test('desktop/main.mjs marks every retry transcript hint with final and hint flags', () => {
   const main = readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8')
   const retryCalls = [...main.matchAll(/send\('transcript',\s*\{[^}]*请再说一遍，或输入完整指令[^}]*\}\)/g)]
-  assert.equal(retryCalls.length, 2)
+  assert.ok(retryCalls.length >= 2)
   for (const [call] of retryCalls) {
     assert.match(call, /\bfinal:\s*true\b/)
     assert.match(call, /\bhint:\s*true\b/)

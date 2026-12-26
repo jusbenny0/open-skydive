@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { isLoopbackUrl, isPrivateNetworkUrl } from './chat-vision.mjs'
 import { DEFAULT_GEMINI_MODEL } from './gemini-vision.mjs'
@@ -328,4 +329,247 @@ export async function runDoctor({
   ]
   const ok = checks.every((c) => c.status !== 'missing')
   return { ok, platform, checks }
+}
+
+const SENSITIVE_KEY_RE =
+  /^(?:.*(?:token|apikey|api_key|secret|password|passwd|passcode|authorization|cookie|credential|private_?key|chatkey|deepseekkey|geminikey|anthropickey|valenkey|dashscopekey).*|screenshot|frame|imagedata|base64|dataurl|rawenv)$/i
+
+const SECRET_ENV_KEY_RE = /(?:KEY|TOKEN|SECRET|PASS|AUTH|COOKIE|CREDENTIAL)/i
+
+const REDACT_PATTERNS = [
+  [/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=_-]+/gi, '[REDACTED_IMAGE]'],
+  [/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '[REDACTED_AUTH]'],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_JWT]'],
+  [
+    /\b(?:AIza[0-9A-Za-z_-]{20,}|nvapi-[A-Za-z0-9_-]{12,}|sk-ant-[A-Za-z0-9_-]{8,}|sk-or-v1-[A-Za-z0-9_-]{8,}|sk-proj-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g,
+    '[REDACTED_KEY]',
+  ],
+  [/(https?:\/\/)([^/\s@:]+(?::[^/\s@]+)?)(@)/gi, '$1[REDACTED]$3'],
+  [/([?&](?:api[_-]?key|key|token|access[_-]?token|auth|secret|password|sig)=)[^&\s#'"]+/gi, '$1[REDACTED]'],
+  [
+    /(\b(?:api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|session[_-]?token|client[_-]?secret|private[_-]?key|password|passwd|passcode|cookie|authorization|openai_api_key|anthropic_api_key|gemini_api_key|deepseek_api_key|dashscope_api_key|valen_api_key)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;'"`]+)/gi,
+    '$1[REDACTED]',
+  ],
+  [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]'],
+  [/\/Users\/[^/\s:'"]+/g, '~'],
+  [/\/home\/[^/\s:'"]+/g, '~'],
+  [/[A-Za-z]:\\Users\\[^\\\s:'"]+/g, '~'],
+]
+
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+export function redactDiagnosticText(value, { homeDir = homedir(), username = '', extraSecrets = [] } = {}) {
+  let text = String(value ?? '')
+  if (!text) return ''
+  for (const secret of extraSecrets) {
+    if (typeof secret === 'string' && secret.length >= 4) {
+      text = text.split(secret).join('[REDACTED]')
+    }
+  }
+  if (homeDir && homeDir.length >= 3) {
+    text = text.split(homeDir).join('~')
+  }
+  for (const [pattern, replacement] of REDACT_PATTERNS) {
+    text = text.replace(pattern, replacement)
+  }
+  if (username && username.length >= 2) {
+    text = text.replace(new RegExp(`\\b(user(?:name)?\\s*[:=]\\s*)${escapeRegExp(username)}\\b`, 'gi'), '$1[REDACTED_USER]')
+  }
+  return text
+}
+
+export function redactDiagnosticValue(value, opts = {}, depth = 0) {
+  if (depth > 12) return '[TRUNCATED]'
+  if (value == null || typeof value === 'boolean' || typeof value === 'number') return value
+  if (typeof value === 'string') return redactDiagnosticText(value, opts)
+  if (value instanceof Error) {
+    return {
+      name: redactDiagnosticText(value.name || 'Error', opts),
+      message: redactDiagnosticText(value.message || '', opts),
+      ...(value.code != null ? { code: String(value.code) } : {}),
+    }
+  }
+  if (Array.isArray(value)) return value.map((item) => redactDiagnosticValue(item, opts, depth + 1))
+  if (typeof value === 'object') {
+    const out = {}
+    for (const [key, item] of Object.entries(value)) {
+      if (SENSITIVE_KEY_RE.test(key)) {
+        out[key] = '[REDACTED]'
+      } else {
+        out[key] = redactDiagnosticValue(item, opts, depth + 1)
+      }
+    }
+    return out
+  }
+  return redactDiagnosticText(String(value), opts)
+}
+
+function collectRuntimeSecrets(config, env) {
+  const secrets = new Set()
+  const push = (v) => {
+    if (typeof v === 'string' && v.trim().length >= 4) secrets.add(v.trim())
+  }
+  if (config && typeof config === 'object') {
+    for (const key of ['token', 'deepseekKey', 'geminiKey', 'anthropicKey', 'chatKey', 'valenKey', 'dashscopeKey']) {
+      push(config[key])
+    }
+  }
+  if (env && typeof env === 'object') {
+    for (const [k, v] of Object.entries(env)) {
+      if (SECRET_ENV_KEY_RE.test(k)) push(v)
+    }
+  }
+  return [...secrets]
+}
+
+export const CAPABILITY_PERMISSION_MAP = Object.freeze({
+  'offline-practice': Object.freeze({ darwin: [], linux: [], win32: [] }),
+  'dry-run': Object.freeze({ darwin: [], linux: [], win32: [] }),
+  'component-download': Object.freeze({ darwin: [], linux: [], win32: [] }),
+  hotkey: Object.freeze({ darwin: [], linux: [], win32: [] }),
+  'local-control': Object.freeze({ darwin: ['accessibility'], linux: ['display'], win32: ['display'] }),
+  'vision-control': Object.freeze({ darwin: ['accessibility', 'screen'], linux: ['display'], win32: ['display'] }),
+  'voice-input': Object.freeze({ darwin: ['microphone'], linux: [], win32: [] }),
+})
+
+export function summarizePermissionNeeds(report, capability = 'offline-practice') {
+  const platform = report?.platform || process.platform
+  const spec = CAPABILITY_PERMISSION_MAP[capability]
+  const required = spec ? [...(spec[platform] ?? [])] : []
+  const byId = new Map((report?.checks ?? []).map((c) => [c.id, c]))
+  const missing = []
+  for (const id of required) {
+    const check = byId.get(id)
+    if (!check || check.status !== 'ok') {
+      missing.push({
+        id,
+        status: check?.status ?? 'missing',
+        detail: check?.detail ?? 'not granted',
+        fix: check?.fix ?? '',
+        settingsUrl: check?.settingsUrl ?? (platform === 'darwin' ? MAC_SETTINGS_URLS[id] || '' : ''),
+      })
+    }
+  }
+  return {
+    capability,
+    platform,
+    required,
+    missing,
+    canProceed: missing.length === 0,
+    fallbackOffline: true,
+    onDemandOnly: true,
+  }
+}
+
+export async function collectRedactedDiagnostics(options = {}) {
+  const {
+    appVersion = 'unknown',
+    updaterStatus = null,
+    shortcuts = null,
+    setupProgress = null,
+    preferencesSummary = null,
+    recentEvents = [],
+    homeDir = homedir(),
+    username = options.env?.USER || options.env?.USERNAME || '',
+    extraSecrets = [],
+  } = options
+  const report = await runDoctor(options)
+  const redactOpts = {
+    homeDir,
+    username,
+    extraSecrets: [...collectRuntimeSecrets(options.config, options.env), ...extraSecrets],
+  }
+  const permissionIds = new Set(['accessibility', 'screen', 'microphone', 'macos', 'display', 'waylandPortal'])
+  const permChecks = report.checks.filter((c) => permissionIds.has(c.id))
+  const denied = permChecks.filter((c) => c.status === 'missing').map((c) => c.id)
+  const optionalWarnings = permChecks.filter((c) => c.status === 'warn').map((c) => c.id)
+  const safePrefs = preferencesSummary
+    ? {
+        appPrefsCount: Number(preferencesSummary.appPrefsCount || 0),
+        workflowsCount: Number(preferencesSummary.workflowsCount || 0),
+        preserved: preferencesSummary.preserved !== false,
+      }
+    : null
+  const bundle = {
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    redacted: true,
+    app: {
+      version: String(appVersion),
+      platform: report.platform,
+      arch: options.arch || process.arch,
+      nodeVersion: options.nodeVersion || process.versions.node,
+    },
+    doctor: report,
+    permissions: {
+      denied,
+      optionalWarnings,
+      onDemandOnly: true,
+    },
+    updater: updaterStatus
+      ? {
+          phase: updaterStatus.phase || 'idle',
+          currentVersion: updaterStatus.currentVersion || String(appVersion),
+          latestVersion: updaterStatus.latestVersion || '',
+          canInstallInPlace: Boolean(updaterStatus.canInstallInPlace),
+          autoCheck: Boolean(updaterStatus.autoCheck),
+          lastUpgrade: updaterStatus.lastUpgrade || null,
+          error: updaterStatus.error || '',
+        }
+      : null,
+    shortcuts: shortcuts
+      ? {
+          hotkey: shortcuts.hotkey || '',
+          voiceHotkey: shortcuts.voiceHotkey || '',
+          conflicts: shortcuts.conflicts || null,
+        }
+      : null,
+    setup: setupProgress
+      ? {
+          currentStep: setupProgress.currentStep || '',
+          dismissed: Boolean(setupProgress.dismissed),
+          steps: setupProgress.steps || {},
+        }
+      : null,
+    preferences: safePrefs,
+    recentEvents: Array.isArray(recentEvents) ? recentEvents.slice(-50) : [],
+  }
+  return redactDiagnosticValue(bundle, redactOpts)
+}
+
+export function formatDiagnosticsSummary(bundle, { lang = 'zh' } = {}) {
+  const isEn = lang === 'en'
+  const safe = redactDiagnosticValue(bundle)
+  const lines = [
+    isEn
+      ? `Open Skydive Diagnostics (redacted) · v${safe?.app?.version ?? 'unknown'} · ${safe?.app?.platform ?? ''}/${safe?.app?.arch ?? ''}`
+      : `Open Skydive 本地诊断（已脱敏）· v${safe?.app?.version ?? 'unknown'} · ${safe?.app?.platform ?? ''}/${safe?.app?.arch ?? ''}`,
+  ]
+  for (const item of safe?.doctor?.checks ?? []) {
+    lines.push(`[${String(item.status || 'warn').toUpperCase()}] ${item.label}: ${item.detail}`)
+  }
+  if (safe?.updater) {
+    lines.push(
+      isEn
+        ? `Updater: ${safe.updater.phase} (${safe.updater.currentVersion}${safe.updater.latestVersion ? ` -> ${safe.updater.latestVersion}` : ''})`
+        : `更新状态：${safe.updater.phase}（${safe.updater.currentVersion}${safe.updater.latestVersion ? ` -> ${safe.updater.latestVersion}` : ''}）`,
+    )
+    if (safe.updater.lastUpgrade) {
+      lines.push(
+        isEn
+          ? `Last upgrade: ${safe.updater.lastUpgrade.status} (${safe.updater.lastUpgrade.fromVersion} -> ${safe.updater.lastUpgrade.toVersion})`
+          : `最近升级：${safe.updater.lastUpgrade.status}（${safe.updater.lastUpgrade.fromVersion} -> ${safe.updater.lastUpgrade.toVersion}）`,
+      )
+    }
+  }
+  if (safe?.preferences) {
+    lines.push(
+      isEn
+        ? `User data preserved: ${safe.preferences.appPrefsCount} app prefs, ${safe.preferences.workflowsCount} workflows`
+        : `旧数据保留：${safe.preferences.appPrefsCount} 条应用偏好，${safe.preferences.workflowsCount} 条工作流`,
+    )
+  }
+  return lines.join('\n')
 }

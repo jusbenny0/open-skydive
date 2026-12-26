@@ -3662,7 +3662,7 @@ test('the planning watcher uses the approval safety floor for unflagged clicks',
       },
     }, { desktop: true, mode: 'vision', quick: false })
     await session.submit('Choose a tab')
-    assert.deepEqual(checks, Array(3).fill(app === 'Terminal'))
+    assert.deepEqual(checks, Array(9).fill(app === 'Terminal'))
     assert.deepEqual(actions, [])
   }
 })
@@ -3698,7 +3698,7 @@ async function checkLateRisk(risk, taskReview) {
     await tick()
     assert.equal(session.state.phase, 'error')
     assert.equal(states.some((state) => state.phase === 'review'), false)
-    assert.deepEqual(checks, Array(3).fill([[false, undefined], [true, risk]]).flat())
+    assert.deepEqual(checks, Array(9).fill([[false, undefined], [true, risk]]).flat())
     assert.deepEqual(actions, [])
   } finally {
     session.stop()
@@ -3719,7 +3719,9 @@ test('exhausted planning retries explain the cause and live proposals fail immed
     ['display', /显示器状态持续变化/],
     ['body', /界面持续变化/],
   ]) {
-    // Non-live tasks still retry up to 2 times (3 total attempts) before failing with the cause.
+    // Non-live tasks retry before failing with the cause: more re-observations for a changing
+    // screen (body/target), 2 retries for capture/display failures.
+    const regularLimit = reason === 'body' || reason === 'target' ? 9 : 3
     let regularAttempts = 0
     const regular = harness(
       {
@@ -3735,7 +3737,7 @@ test('exhausted planning retries explain the cause and live proposals fail immed
       { desktop: true, mode: 'vision', quick: false },
     )
     await regular.session.submit('Click target')
-    assert.equal(regularAttempts, 3)
+    assert.equal(regularAttempts, regularLimit)
     assert.deepEqual(regular.actions, [])
     assert.equal(regular.session.state.phase, 'error')
     assert.match(regular.session.state.text, pattern)

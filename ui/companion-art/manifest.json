@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "skywing",
+  "name": "Skywing",
+  "author": "Open Skydive",
+  "description": "Original Open Skydive gliding canopy companion skin.",
+  "mode": "illustrated",
+  "defaultSize": "md",
+  "themes": {
+    "light": {
+      "surface": "#ffffff",
+      "border": "#d6e0f0",
+      "accent": "#205de8",
+      "text": "#172234",
+      "badge": "#e8f0ff"
+    },
+    "dark": {
+      "surface": "#162033",
+      "border": "#2b3d5c",
+      "accent": "#66b9eb",
+      "text": "#eef4ff",
+      "badge": "#223452"
+    }
+  },
+  "states": {
+    "idle": "idle.svg",
+    "listening": "listening.svg",
+    "thinking": "thinking.svg",
+    "acting": "acting.svg",
+    "waiting": "waiting.svg",
+    "success": "success.svg",
+    "error": "error.svg",
+    "sleeping": "sleeping.svg"
+  }
+}

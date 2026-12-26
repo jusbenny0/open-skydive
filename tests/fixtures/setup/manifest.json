@@ -1,0 +1,11 @@
+{
+  "componentId": "zh-en",
+  "fixtureFile": "offline-pack.bin",
+  "version": "0.7.0",
+  "sampleDirtyEvents": [
+    "2026-12-26T10:00:00Z Failed request to https://alice:SuperSecretPass@proxy.example/v1?api_key=sk-proj-1234567890abcdef123456",
+    "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF1234567890",
+    "Local path /Users/alice/Documents/private.txt and C:\\Users\\bob\\AppData\\secret.env contact alice@example.com",
+    "Frame preview data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+  ]
+}

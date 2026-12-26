@@ -1,18 +1,31 @@
 import { Worker } from 'node:worker_threads'
 import { DEFAULT_SPEECH_PACK, getSpeechPack, normalizeSpeechHotwords } from './speech-packs.mjs'
+import { analyzePcmFrame, isNoiseTranscript, normalizeFinalKey } from './voice-readiness.mjs'
 
 const DEFAULT_STOP_IDLE_MS = 45000
 const DEFAULT_WARM_IDLE_MS = 120000
 const DEFAULT_ZIPFORMER_DRAIN_MS = 350
 const DEFAULT_OFFLINE_DRAIN_MS = 5000
+const DEFAULT_DUPLICATE_FINAL_MS = 1500
+const ZERO_STREAM_WARN_FRAMES = 50
 
 // Keep a single local recognizer worker, never a microphone or recording, between runs.
 // warm() loads model weights in the background without opening audio capture or network.
 export class SpeechPool {
-  constructor(WorkerType = Worker, { stopIdleMs = DEFAULT_STOP_IDLE_MS, warmIdleMs = DEFAULT_WARM_IDLE_MS } = {}) {
+  constructor(
+    WorkerType = Worker,
+    {
+      stopIdleMs = DEFAULT_STOP_IDLE_MS,
+      warmIdleMs = DEFAULT_WARM_IDLE_MS,
+      duplicateFinalMs = DEFAULT_DUPLICATE_FINAL_MS,
+      now = () => performance.now(),
+    } = {},
+  ) {
     this.WorkerType = WorkerType
     this.stopIdleMs = stopIdleMs
     this.warmIdleMs = warmIdleMs
+    this.duplicateFinalMs = duplicateFinalMs
+    this.now = now
     this.worker = null
     this.run = null
     this.pendingDrain = null
@@ -81,10 +94,40 @@ export class SpeechPool {
         ready?.()
       } else if (data.unrecognized) {
         run.onUnrecognized?.(data.onsetId)
-      } else if (data.onsetId !== undefined) {
-        run.onText(data.text, data.final, data.onsetId)
       } else {
-        run.onText(data.text, data.final)
+        if (data.final) {
+          if (run.suppressNoise && isNoiseTranscript(data.text)) {
+            run.suppressedNoise++
+            run.onSuppressed?.({ reason: 'noise-tail', text: data.text, onsetId: data.onsetId })
+            return
+          }
+          const key = normalizeFinalKey(data.text)
+          const withinWindow = this.now() - run.lastFinalAt <= this.duplicateFinalMs
+          const sameOnset =
+            data.onsetId !== undefined && run.lastFinalOnsetId !== undefined && data.onsetId === run.lastFinalOnsetId
+          if (
+            run.suppressDuplicateFinals &&
+            key &&
+            key === run.lastFinalKey &&
+            withinWindow &&
+            (!run.sawNewVoicedAfterFinal || sameOnset)
+          ) {
+            run.suppressedDuplicates++
+            run.onSuppressed?.({ reason: 'duplicate-final', text: data.text, onsetId: data.onsetId })
+            return
+          }
+          if (key) {
+            run.lastFinalKey = key
+            run.lastFinalAt = this.now()
+            run.lastFinalOnsetId = data.onsetId
+            run.sawNewVoicedAfterFinal = false
+          }
+        }
+        if (data.onsetId !== undefined) {
+          run.onText(data.text, data.final, data.onsetId)
+        } else {
+          run.onText(data.text, data.final)
+        }
       }
     })
     return worker
@@ -147,6 +190,10 @@ export class SpeechPool {
     onUnrecognized,
     onReady,
     onError,
+    onSuppressed,
+    onZeroStream,
+    suppressNoise = true,
+    suppressDuplicateFinals = true,
     lookahead = false,
   }) {
     if (this.worker && !this.#sameWorkerConfig({ path, speed, pack, hotwords })) this.close()
@@ -155,7 +202,31 @@ export class SpeechPool {
     const generation = (this.generation = (this.generation + 1) >>> 0 || 1)
     this.language = language
     const cleanHotwords = getSpeechPack(pack).supportsHotwords ? normalizeSpeechHotwords(hotwords) : ''
-    this.run = { generation, onText, onUnrecognized, onReady, onError, lookahead, pack, language, hotwords: cleanHotwords }
+    this.run = {
+      generation,
+      onText,
+      onUnrecognized,
+      onReady,
+      onError,
+      onSuppressed,
+      onZeroStream,
+      suppressNoise,
+      suppressDuplicateFinals,
+      lookahead,
+      pack,
+      language,
+      hotwords: cleanHotwords,
+      totalFrames: 0,
+      zeroFrames: 0,
+      nonZeroFrames: 0,
+      sawNewVoicedAfterFinal: true,
+      lastFinalKey: '',
+      lastFinalAt: -Infinity,
+      lastFinalOnsetId: undefined,
+      suppressedDuplicates: 0,
+      suppressedNoise: 0,
+      zeroStreamReported: false,
+    }
     try {
       if (!this.worker) this.spawnWorker(path, speed, pack, language, cleanHotwords)
       Atomics.store(this.active, 0, generation)
@@ -172,10 +243,39 @@ export class SpeechPool {
 
   push(samples, onsetId) {
     if (!this.run) return
+    const run = this.run
+    const frame = analyzePcmFrame(samples)
+    if (frame.length > 0) {
+      run.totalFrames++
+      if (frame.allZero || !frame.finite) {
+        run.zeroFrames++
+        if (run.nonZeroFrames === 0 && run.zeroFrames >= ZERO_STREAM_WARN_FRAMES && !run.zeroStreamReported) {
+          run.zeroStreamReported = true
+          run.onZeroStream?.({ generation: run.generation, zeroFrames: run.zeroFrames })
+        }
+      } else {
+        run.nonZeroFrames++
+        if (frame.rms >= 0.008 || frame.peak >= 0.02) {
+          run.sawNewVoicedAfterFinal = true
+        }
+      }
+    }
     try {
-      this.worker.postMessage({ type: 'pcm', generation: this.run.generation, samples, onsetId })
+      this.worker.postMessage({ type: 'pcm', generation: run.generation, samples, onsetId })
     } catch (error) {
       this.fail(this.worker, error)
+    }
+  }
+
+  stats() {
+    return {
+      state: this.state,
+      generation: this.generation,
+      totalFrames: this.run?.totalFrames ?? 0,
+      zeroFrames: this.run?.zeroFrames ?? 0,
+      nonZeroFrames: this.run?.nonZeroFrames ?? 0,
+      suppressedDuplicates: this.run?.suppressedDuplicates ?? 0,
+      suppressedNoise: this.run?.suppressedNoise ?? 0,
     }
   }
 

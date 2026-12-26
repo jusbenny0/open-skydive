@@ -30,14 +30,15 @@ export function supportsAxTree({ platform = process.platform, env = process.env 
 
 // Every source of a proposal (early, spoken step, typed or follow-up) uses
 // this same provider binding. An OCR profile can never acquire an image.
-export function nativePlanner(slot, provider, screenshotSize) {
+export function nativePlanner(slot, provider, screenshotSize, send) {
   const run = planners.get(slot)
   if (!run || !provider || provider.textOnly) throw Error('所选模型不支持原生视觉')
   const usesCoordinates =
     slot === 'primary' || slot === 'alternate' || slot === 'chat' || slot === 'deepseek' || slot === 'gemini' || slot === 'codex'
   return (task, frame, signal) => {
     const size = usesCoordinates && task.config.desktop && !task.landmarks && !task.verifyingGoal && screenshotSize?.(frame)
-    return run(provider, size ? { ...task, screenshotSize: size } : task, frame, signal)
+    const nextTask = size ? { ...task, screenshotSize: size } : task
+    return send && slot !== 'codex' ? run(provider, nextTask, frame, signal, send) : run(provider, nextTask, frame, signal)
   }
 }
 

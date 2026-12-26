@@ -1,0 +1,163 @@
+{
+  "description": "Classification matrix for target-scoped yield policy.",
+  "cases": [
+    {
+      "name": "target-app click on foreground yields",
+      "input": {
+        "phase": "running",
+        "channel": "foreground",
+        "changedFocus": true,
+        "click": true,
+        "targetApp": { "platform": "darwin", "appId": "com.apple.Notes", "pid": 101 },
+        "inputApp": { "platform": "darwin", "appId": "com.apple.Notes", "pid": 101 }
+      },
+      "expect": { "kind": "target-app-input", "action": "yield", "targetMatch": "same", "autoResumeEligible": true }
+    },
+    {
+      "name": "target-app key on proven-isolated background still yields",
+      "input": {
+        "phase": "running",
+        "channel": {
+          "kind": "background",
+          "isolation": "preserved",
+          "sharesForegroundInput": false,
+          "ownership": { "focus": "isolated", "pointer": "isolated", "keyboard": "isolated" }
+        },
+        "changedFocus": true,
+        "keyboard": true,
+        "targetApp": { "platform": "darwin", "appId": "com.apple.Notes", "pid": 101 },
+        "inputApp": { "platform": "darwin", "appId": "com.apple.Notes", "pid": 101 }
+      },
+      "expect": { "kind": "target-app-input", "action": "yield", "targetMatch": "same", "isolatedBackground": true }
+    },
+    {
+      "name": "other-app click on proven-isolated background is ignored",
+      "input": {
+        "phase": "running",
+        "channel": {
+          "kind": "background",
+          "isolation": "preserved",
+          "sharesForegroundInput": false,
+          "ownership": { "focus": "isolated", "pointer": "isolated", "keyboard": "isolated" }
+        },
+        "changedFocus": true,
+        "click": true,
+        "targetApp": { "platform": "darwin", "appId": "com.apple.Notes", "pid": 101 },
+        "inputApp": { "platform": "darwin", "appId": "com.apple.Safari", "pid": 202 }
+      },
+      "expect": {
+        "kind": "other-app-input",
+        "action": "ignore",
+        "reason": "isolated-background-other-app",
+        "targetMatch": "other",
+        "isolatedBackground": true
+      }
+    },
+    {
+      "name": "other-app input on background with unknown isolation yields (fail closed)",
+      "input": {
+        "phase": "running",
+        "channel": { "kind": "background", "isolation": "unknown" },
+        "changedFocus": true,
+        "click": true,
+        "targetApp": { "platform": "darwin", "appId": "com.apple.Notes", "pid": 101 },
+        "inputApp": { "platform": "darwin", "appId": "com.apple.Safari", "pid": 202 }
+      },
+      "expect": { "kind": "other-app-input", "action": "yield", "targetMatch": "other", "isolatedBackground": false }
+    },
+    {
+      "name": "other-app input on background with lost isolation yields (fail closed)",
+      "input": {
+        "phase": "running",
+        "channel": { "kind": "background", "isolation": "lost" },
+        "changedFocus": true,
+        "keyboard": true,
+        "targetApp": { "platform": "win32", "appId": "notepad.exe", "pid": 11 },
+        "inputApp": { "platform": "win32", "appId": "code.exe", "pid": 22 }
+      },
+      "expect": { "kind": "other-app-input", "action": "yield", "targetMatch": "other", "isolatedBackground": false }
+    },
+    {
+      "name": "other-app input on background with shared keyboard ownership yields",
+      "input": {
+        "phase": "running",
+        "channel": {
+          "kind": "background",
+          "isolation": "preserved",
+          "ownership": { "focus": "isolated", "pointer": "isolated", "keyboard": "shared" }
+        },
+        "changedFocus": true,
+        "keyboard": true,
+        "targetApp": 101,
+        "inputApp": 202
+      },
+      "expect": { "kind": "other-app-input", "action": "yield", "targetMatch": "other", "isolatedBackground": false }
+    },
+    {
+      "name": "other-app input on shared foreground yields",
+      "input": {
+        "phase": "running",
+        "channel": "foreground",
+        "changedFocus": true,
+        "click": true,
+        "targetApp": 101,
+        "inputApp": 202
+      },
+      "expect": { "kind": "other-app-input", "action": "yield", "targetMatch": "other", "isolatedBackground": false }
+    },
+    {
+      "name": "unknown input app identity on isolated background yields (fail closed)",
+      "input": {
+        "phase": "running",
+        "channel": { "kind": "background", "isolation": "preserved" },
+        "changedFocus": true,
+        "click": true,
+        "targetApp": { "appId": "com.apple.Notes", "pid": 101 },
+        "inputApp": { "name": "Some Window" }
+      },
+      "expect": { "kind": "unknown-app-input", "action": "yield", "targetMatch": "unknown", "isolatedBackground": true }
+    },
+    {
+      "name": "drag deviation always yields and disallows auto-resume",
+      "input": {
+        "phase": "running",
+        "channel": "foreground",
+        "dragDeviation": true,
+        "duringInput": true,
+        "onPanel": true,
+        "jitter": true
+      },
+      "expect": { "kind": "drag-deviation", "action": "yield", "autoResumeEligible": false }
+    },
+    {
+      "name": "optical micro-jitter without click or key is ignored",
+      "input": {
+        "phase": "running",
+        "moveTakeover": true,
+        "jitter": true,
+        "changedFocus": false
+      },
+      "expect": { "kind": "jitter", "action": "ignore" }
+    },
+    {
+      "name": "own synthetic input is ignored",
+      "input": {
+        "phase": "running",
+        "synthetic": true,
+        "moveTakeover": true
+      },
+      "expect": { "kind": "synthetic", "action": "ignore" }
+    },
+    {
+      "name": "explicit Esc stop overrides proven-isolated background channel",
+      "input": {
+        "phase": "running",
+        "esc": true,
+        "channel": { "kind": "background", "isolation": "preserved" },
+        "targetApp": 101,
+        "inputApp": 202
+      },
+      "expect": { "kind": "explicit-stop", "action": "stop", "reason": "esc", "autoResumeEligible": false }
+    }
+  ]
+}

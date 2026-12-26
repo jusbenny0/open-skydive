@@ -1,0 +1,27 @@
+{
+  "chineseMeeting": {
+    "text": "2026年5月12日 下午2:30-4:00 地点：上海张江科研楼302室 参会人：王明 <wang@example.test>, 李华 <li@example.test> 模型评测进度同步会",
+    "timeZone": "Asia/Shanghai",
+    "now": "2026-05-10T02:00:00Z"
+  },
+  "chineseOvernight": {
+    "text": "明天晚上10点到次日凌晨1点 跨天机房巡检值班 地点：北京数据中心B座",
+    "timeZone": "Asia/Shanghai",
+    "now": "2026-05-10T02:00:00Z"
+  },
+  "chineseAllDayMulti": {
+    "text": "2026年5月1日至5月3日 全天 劳动节团建出行",
+    "timeZone": "Asia/Shanghai",
+    "now": "2026-04-20T02:00:00Z"
+  },
+  "chineseReminder": {
+    "text": "提醒我后天上午9点提交差旅报销单",
+    "timeZone": "Asia/Shanghai",
+    "now": "2026-05-10T02:00:00Z"
+  },
+  "englishOvernight": {
+    "text": "2026-06-10 22:00 - 01:30 Release monitoring Location: Bridge Room",
+    "timeZone": "UTC",
+    "now": "2026-06-09T12:00:00Z"
+  }
+}

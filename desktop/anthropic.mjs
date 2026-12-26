@@ -17,10 +17,16 @@ export async function planAnthropic(provider, task, image, signal, send = fetch)
   const key = provider?.anthropicKey?.trim()
   if (!key) throw Error('未配置 Anthropic API 密钥')
   const { media_type, data: imgData } = splitImage(image)
+  const effortResolution = task.effortResolution ?? null
+  const effortThinking =
+    effortResolution?.supported && effortResolution.applied && effortResolution.params?.thinking
+      ? effortResolution.params.thinking
+      : null
   const body = {
     model: provider.model || DEFAULT_ANTHROPIC_MODEL,
     // Leave room for models that think before answering; newer models reject temperature.
     max_tokens: 16000,
+    ...(effortThinking ? { thinking: effortThinking } : {}),
     system: plannerInstructions(task),
     messages: [
       {
@@ -32,9 +38,12 @@ export async function planAnthropic(provider, task, image, signal, send = fetch)
       },
     ],
   }
-  const { signal: combined, expiresAt } = planDeadline(signal)
+  const { signal: combined, expiresAt } = planDeadline(
+    signal,
+    Number.isFinite(effortResolution?.timeoutMs) ? effortResolution.timeoutMs : 45000,
+  )
   let res, data, axContext
-  try {
+  const sendRequest = async () => {
     const request = (options) =>
       send(ANTHROPIC_URL, {
         method: 'POST',
@@ -47,7 +56,14 @@ export async function planAnthropic(provider, task, image, signal, send = fetch)
         redirect: 'error',
         signal: combined,
       })
-    ;({ res, data, axContext } = await requestPlan(task, combined, request, { protocol: 'anthropic', expiresAt }))
+    return requestPlan(task, combined, request, { protocol: 'anthropic', expiresAt })
+  }
+  try {
+    ;({ res, data, axContext } = await sendRequest())
+    if (!res.ok && (res.status === 400 || res.status === 422) && effortResolution?.applied && Object.hasOwn(body, 'thinking')) {
+      delete body.thinking
+      ;({ res, data, axContext } = await sendRequest())
+    }
   } catch (e) {
     signal?.throwIfAborted()
     if (e?.message === '无障碍观测已失效') throw e

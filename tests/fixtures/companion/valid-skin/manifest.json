@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "alpine-badge",
+  "name": "Alpine Badge",
+  "author": "Open Skydive Test Fixture",
+  "description": "Minimal valid declarative custom skin for testing.",
+  "mode": "illustrated",
+  "defaultSize": "md",
+  "themes": {
+    "light": {
+      "surface": "#f9fbff",
+      "border": "#c5d4ee",
+      "accent": "#1c56d9",
+      "text": "#122036",
+      "badge": "#e6eeff"
+    },
+    "dark": {
+      "surface": "#121c2e",
+      "border": "#2a3c5c",
+      "accent": "#7cc7ff",
+      "text": "#eaf3ff",
+      "badge": "#1e304d"
+    }
+  },
+  "states": {
+    "idle": "idle.svg",
+    "listening": "listening.svg",
+    "thinking": "idle.svg",
+    "acting": "acting.svg",
+    "waiting": "idle.svg",
+    "success": "idle.svg",
+    "error": "idle.svg",
+    "sleeping": "sleeping.svg"
+  }
+}
