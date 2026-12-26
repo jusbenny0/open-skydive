@@ -200,6 +200,7 @@ const sources = {
     'ink.mjs',
     'lab.mjs',
     'language.mjs',
+    'pt-br.mjs',
     'live-audio.mjs',
     'media.mjs',
     'overlay.html',

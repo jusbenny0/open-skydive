@@ -329,6 +329,17 @@ Single-model typed task planning displays and sends the current app's preference
   All inputs are copied read-only into a temporary workspace; macros (`.xlsm`/`.pptm`/VBA) are blocked on write; write operations verify the reopened output, show a change preview and only save as a new copy after your confirmation.
 - **Private local IPC MCP bridge, resumable updates and redacted diagnostics.** Local MCP auto-discovery defaults to a user-private Unix domain socket (macOS/Linux) or named pipe (Windows) with session expiry and zero TCP listeners; legacy localhost HTTP remains available only when `SKYDIVE_MCP_PORT` is set explicitly. Speech pack downloads and app updates support cancellation, HTTP `Range` resume, mirror switching and offline archive import. **Diagnostics** exports a local JSON report with keys, tokens, URLs, emails, base64 images and home paths redacted.
 
+### Isolated practice (desktop source build)
+
+On the practice canvas, choose **Isolated practice** to open **Settings → Extensions**. Choose an **Action limit** before starting **Agenda demo** or **Quotes demo**. A click costs one action. Filling a field costs two actions and needs one approval. If the remaining budget cannot cover the whole field, the run stops before changing it.
+
+| Sample | Stop before Save | Request a separate Save approval |
+| --- | --- | --- |
+| Agenda | 3 (default) | 4 |
+| Quotes | 6 | 7 |
+
+Each run uses fresh temporary pages for the bundled samples. A saved draft stays inside that session. It never creates a real calendar event or purchase. The desktop entry isolates only the sample pages on macOS, Windows and Linux. The separate Linux private display test harness has no interactive approval channel.
+
 ### Data flow (source build)
 
 | Feature | Local only (default) | Sent when you explicitly choose a cloud model or service | Never sent automatically |

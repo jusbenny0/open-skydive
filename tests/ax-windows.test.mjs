@@ -459,6 +459,23 @@ test('multi-monitor mixed-DPI physical pixel <-> DIP coordinate conversion works
   assert.equal(hit.matched, true)
   // Confirm ElementFromPoint received physical pixel coordinates (-1680, 180).
   assert.ok(api.calls.some(([fn, x, y]) => fn === 'elementFromPoint' && x === -1680 && y === 180))
+
+  // Keep the original HWND and PID, but move the window to the 100% monitor
+  // while review is open. Even a stale hit map must not revive the old target.
+  api.windows[0].rect = { x: 0, y: 0, width: 1280, height: 720 }
+  nodes.get('winSec').rect = api.windows[0].rect
+  nodes.get('btnRun').rect = { x: 100, y: 100, width: 120, height: 40 }
+  api.calls.length = 0
+  const stale = reader.hitTest({
+    binding: snap.observation.bindings.c1,
+    point: { x: -1120, y: 120 },
+    area: secArea,
+    display: secDisplay,
+    displays,
+  })
+  assert.equal(stale.ok, false)
+  assert.equal(stale.reason, 'outside_window')
+  assert.equal(api.calls.some(([fn]) => fn === 'elementFromPoint'), false)
   assert.equal(api.activeRefs, 0)
 })
 

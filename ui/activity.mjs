@@ -8,6 +8,9 @@ const byLocale = (locale, enText, zhText, esText = enText) => {
   return pick(enText, zhText, esText)
 }
 
+const stepLabel = (kind, locale) =>
+  locale === 'pt' ? t(actionKindLabel(kind, 'en')) : actionKindLabel(kind, locale)
+
 export function formatDuration(ms) {
   const safe = Math.max(0, Math.round(Number(ms) || 0))
   if (safe < 1000) return safe + ' ms'
@@ -98,7 +101,7 @@ export function renderWorkflowContent(container, report, options = {}) {
   const requests = Array.isArray(report.requests) ? report.requests : []
   const reported = Number(report.reported) || 0
   const tokens = report.tokens ?? null
-  const numLocale = locale === 'zh' ? 'zh-CN' : locale === 'es' ? 'es-419' : 'en'
+  const numLocale = ({ zh: 'zh-CN', es: 'es-419', pt: 'pt-BR' })[locale] ?? 'en'
   const number = (val) => Number(val || 0).toLocaleString(numLocale)
 
   function row(labelText, valueText, ms) {
@@ -152,7 +155,7 @@ export function renderWorkflowContent(container, report, options = {}) {
       entry.dataset.kind = step.kind
       const kindSpan = doc.createElement('span')
       kindSpan.className = 'stepKind'
-      kindSpan.textContent = actionKindLabel(step.kind, locale)
+      kindSpan.textContent = stepLabel(step.kind, locale)
       const result = doc.createElement('strong')
       const formatted = formatStepOutcome(step.outcome, locale)
       result.dataset.outcome = step.outcome
@@ -170,18 +173,17 @@ export function renderWorkflowContent(container, report, options = {}) {
     container.append(history)
   }
 
-  const phases =
-    locale === 'zh'
-      ? { thinking: '观察与规划', paused: '暂停', review: '等待确认' }
-      : locale === 'es'
-        ? { thinking: 'Observar', paused: 'En pausa', review: 'Revisar' }
-        : { thinking: 'Observe', paused: 'Paused', review: 'Review' }
+  const phases = {
+    thinking: byLocale(locale, 'Observe', '观察与规划', 'Observar'),
+    paused: byLocale(locale, 'Paused', '暂停', 'En pausa'),
+    review: byLocale(locale, 'Review', '等待确认', 'Revisar'),
+  }
 
   const steps = Array.isArray(report.steps) ? report.steps : []
   for (const step of steps) {
     const label =
       phases[step.phase] ??
-      (step.kind ? actionKindLabel(step.kind, locale) : byLocale(locale, 'Act', '执行', 'Ejecutar'))
+      (step.kind ? stepLabel(step.kind, locale) : byLocale(locale, 'Act', '执行', 'Ejecutar'))
     row(label, formatDuration(step.ms), step.ms)
   }
 }
@@ -201,7 +203,7 @@ export function showReport(report, options = {}) {
   if (!report) return
 
   const { actions = 0, elapsedMs = 0, reported = 0, requests = [], tokens = null } = report
-  const numLocale = locale === 'zh' ? 'zh-CN' : locale === 'es' ? 'es-419' : 'en'
+  const numLocale = ({ zh: 'zh-CN', es: 'es-419', pt: 'pt-BR' })[locale] ?? 'en'
   const number = (val) => Number(val || 0).toLocaleString(numLocale)
   const parts = [
     actions + byLocale(locale, actions === 1 ? ' action' : ' actions', ' 步', actions === 1 ? ' acción' : ' acciones'),

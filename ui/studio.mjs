@@ -183,7 +183,7 @@ function instrument(score) {
 }
 
 export function installStudio({ onChange = () => {} } = {}) {
-  const en = document.documentElement.lang.startsWith('en')
+  const en = !document.documentElement.lang.startsWith('zh')
   const tr = (zh, us) => (en ? us : zh)
   const launch = document.createElement('button')
   launch.id = 'openStudio'

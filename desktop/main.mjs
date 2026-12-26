@@ -327,6 +327,7 @@ const primaryInstance = claimSingleInstance(app, () =>
   trayController ? trayController.handleSecondInstance() : revealWindow(win),
 )
 const speech = new SpeechPool()
+let quitCleanup = 'idle'
 const audio = new AudioCoordinator()
 const tts = new LocalTts({
   enabled: false,
@@ -1448,7 +1449,7 @@ const host = {
           },
         })
       : undefined,
-  classifyFollowUp: (input, signal) => followUpRouter?.classifyFollowUp(input, signal) ?? null,
+  // routeFinalUtterance already classifies desktop turns before Session.submit.
   hasVisibleProgress,
   knownApps: () => knownAppIndex.snapshot(),
   runKnownApp: (cmd, { guide, dryRun, approve, signal }) =>
@@ -2157,6 +2158,7 @@ function preferredWarmSpeed() {
 // Preload local recognizer weights in the background without opening the mic
 // or requesting audio capture permissions.
 function warmSpeech(speed = preferredWarmSpeed()) {
+  if (quitCleanup !== 'idle') return false
   const active = activeSpeechConfig(speed)
   if (
     !speechWarmupEnabled ||
@@ -4020,6 +4022,7 @@ function speechStatus() {
   const resolvedVoice = byId[selection.effectivePack]
   return {
     voice: selection.ready,
+    speechState: speech.state,
     voiceSource: resolvedVoice?.source || null,
     speechPack: selection.effectivePack,
     speechRequestedPack: speechPack,
@@ -4883,7 +4886,8 @@ function register() {
             activeLive()?.interrupt('superseded')
             return await session.runIsolatedWorkflow({
               workflow: data.workflow,
-              backend: data.backend,
+              backend: 'isolated-browser',
+              actionLimit: data.actionLimit === undefined ? 3 : data.actionLimit,
               stepCap: data.stepCap,
             })
           }
@@ -5971,11 +5975,26 @@ else app.whenReady().then(async () => {
   updater.startSchedule()
 })
 app.on('before-quit', () => {
+  if (quitCleanup !== 'idle') return
+  quitCleanup = 'closing'
   wakeWarmup.suspend()
   trayController?.markQuitting()
 })
 app.on('window-all-closed', () => app.quit())
-app.on('will-quit', () => {
+app.on('will-quit', (event) => {
+  if (quitCleanup === 'waiting') return event.preventDefault()
+  if (quitCleanup === 'done') return
+  const pending = speech.shutdown()
+  if (pending) {
+    event.preventDefault()
+    quitCleanup = 'waiting'
+    pending.then(() => {
+      quitCleanup = 'done'
+      app.quit()
+    })
+  } else {
+    quitCleanup = 'done'
+  }
   inputVerifier?.dispose()
   codexBootstrap?.cancel()
   closeCodexRuntime()

@@ -678,6 +678,15 @@ test('streaming local mode without draft cancels withdrawn utterances cleanly wi
   for (const phrase of [
     '把配色改成日落， 算了取消',
     '把配色改成日落，算了取消',
+    '把配色改成日落，别改了',
+    '把配色改成日落，请你别改了。',
+    '把配色改成日落，别改了，谢谢',
+    '把配色设为日落不改了谢谢',
+    '输入你好，然后把配色改成日落，别改了',
+    '把配色改成日落，还是别改了吧。',
+    '把配色改成日落不用改了',
+    '把配色改成日落 不 改 了',
+    '把配色换成日落，别换了！',
     '算了取消',
     'Click Sunset, never mind cancel',
   ]) {

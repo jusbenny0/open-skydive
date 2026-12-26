@@ -10,6 +10,7 @@ import { createAxContext, modelAction } from '../src/actions.mjs'
 import { requestText, systemInstructions, uiControlsFor } from '../desktop/vision.mjs'
 import { runAxWorker } from '../desktop/ax-worker.mjs'
 import { computeX11Occluders, createX11WindowStackReader } from '../desktop/x11.mjs'
+import { createPrivacyAxCollector, createPrivacyGate } from '../desktop/privacy-frame.mjs'
 import { captureDesktopSample } from '../desktop/ax.mjs'
 import {
   LINUX_ROLE,
@@ -1441,6 +1442,40 @@ test('X11 uses root stacking even with a managed list and rejects truncated stac
   rootChildren = Array.from({ length: 513 }, (_, i) => i + 10)
   assert.equal(reader.onScreenWindows(), null)
   reader.close()
+})
+
+test('Wayland ignores screen panel positions but keeps host exclusions and read-only access', async () => {
+  const nodes = makeTree({
+    desktop: { role: LINUX_ROLE.APPLICATION, children: ['app'] },
+    app: { role: LINUX_ROLE.APPLICATION, pid: 5000, children: ['win1'] },
+    win1: { role: LINUX_ROLE.FRAME, parent: 'app', rect: AREA, states: { active: true }, children: ['save'] },
+    save: { role: LINUX_ROLE.PUSH_BUTTON, parent: 'win1', name: 'Save', rect: { x: 60, y: 85, width: 80, height: 30 } },
+  })
+  const reader = createLinuxAxReader(makeFakeLinuxApi({ nodes }))
+  const panel = { x: 0, y: 0, width: 510, height: 290 }
+  const request = { pid: 5000, area: AREA, panels: [panel], maskRects: [panel] }
+
+  // The panel is in screen coordinates and the button is relative to its own window.
+  const wayland = reader.snapshot({ ...request, sessionType: 'wayland' })
+  assert.equal(wayland.observation.candidates.length, 1)
+  assert.equal(wayland.observation.readOnly, true)
+
+  // The local collector receives the panel separately from the privacy masks.
+  const gate = createPrivacyGate({ policy: { revision: 1, rules: [] }, platform: 'linux' })
+  const collector = createPrivacyAxCollector({ collector: reader, gate })
+  const local = { ...request, sessionType: 'wayland', maskRects: [] }
+  const visible = await collector.snapshot(local)
+  assert.equal(visible.observation.readOnly, true)
+  assert.equal(visible.observation.candidates.length, 1)
+  const masked = await collector.snapshot({ ...local, maskRects: [{ x: 55, y: 70, width: 100, height: 55 }] })
+  assert.equal(masked.observation.candidates.length, 0)
+  assert.equal(Object.keys(masked.observation.bindings).length, 0)
+  gate.setPolicy({ revision: 2, rules: [{ platform: 'linux', wmClass: 'Vault', mode: 'exclude' }] })
+  assert.equal((await collector.snapshot(local)).ok, false, 'an unknown app cannot bypass exclusions')
+
+  // On X11 both are in screen coordinates, so the panel still hides the button.
+  const x11 = reader.snapshot({ ...request, sessionType: 'x11' })
+  assert.equal(x11.observation.candidates.length, 0)
 })
 
 test('Wayland guide does not pair an earlier screenshot with controls discovered in a new window', async () => {

@@ -189,6 +189,10 @@ export function validateIsolatedWorkflowRequest(input) {
     Number.isFinite(input.timeoutMs) && input.timeoutMs >= 200 && input.timeoutMs <= 120000
       ? Math.round(input.timeoutMs)
       : 30000
+  const { actionLimit } = input
+  if (actionLimit !== undefined && (!Number.isInteger(actionLimit) || actionLimit < 1 || actionLimit > 7)) {
+    return { error: '隔离练习的动作上限应为 1 到 7 的整数。', code: 'invalid_action_limit' }
+  }
   const stepCap =
     Number.isInteger(input.stepCap) && input.stepCap >= 0
       ? input.stepCap
@@ -213,6 +217,7 @@ export function validateIsolatedWorkflowRequest(input) {
     storageKey: spec.storageKey,
     timeoutMs,
     stepCap,
+    actionLimit,
     backend: input.backend ? String(input.backend).trim().toLowerCase() : '',
     scenario: input.scenario ? String(input.scenario).trim().toLowerCase() : 'normal',
     params,
@@ -784,6 +789,9 @@ export function createIsolatedWorkflowRunner(electron, options = {}) {
           : null
 
     if (selection.backend === 'private-display') {
+      // The separate Linux harness has no per-action review channel.
+      if (request.actionLimit !== undefined || request.stepCap !== null)
+        throw Error('Private display does not support action limits')
       const invoke =
         typeof privateDisplayRunner === 'function'
           ? privateDisplayRunner
@@ -1165,6 +1173,7 @@ export function createIsolatedWorkflowRunner(electron, options = {}) {
 
       const steps = buildWorkflowSteps(request.workflow, expected)
       const totalSteps = steps.length
+      let actions = 0
 
       for (let i = 0; i < steps.length; i++) {
         const step = steps[i]
@@ -1187,12 +1196,15 @@ export function createIsolatedWorkflowRunner(electron, options = {}) {
           })
           return finalEvidence
         }
-        if (request.stepCap !== null && approvedCount >= request.stepCap) {
+        // A field fill costs focus + input. Do not start a partial fill.
+        const cost = step.kind === 'fill' ? 2 : 1
+        const overBudget = request.actionLimit !== undefined && actions + cost > request.actionLimit
+        if (overBudget || (request.stepCap !== null && approvedCount >= request.stepCap)) {
           const snapshot = await safeReadFormState(transport)
           finalEvidence = createIsolatedEvidence({
             outcome: 'stopped',
             isolation: focusState.windowActivated ? 'lost' : 'preserved',
-            reason: 'step-limit',
+            reason: overBudget ? 'action-limit' : 'step-limit',
             dispatched: false,
             workflow: request.workflow,
             backend: selection.backend,
@@ -1267,6 +1279,7 @@ export function createIsolatedWorkflowRunner(electron, options = {}) {
         }
 
         approvedCount++
+        actions += cost
         emitProgress('running', {
           stepIndex: i + 1,
           totalSteps,

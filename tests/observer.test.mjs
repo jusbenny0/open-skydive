@@ -577,6 +577,12 @@ test('synthetic replay benchmark covers all acceptance scenarios and reduces ful
     assert.ok(ids.includes(required), `missing scenario ${required}`)
   }
 
+  const menu = report.perScenario.find(s => s.scenario === 'menu_open_close')
+  const late = report.perScenario.find(s => s.scenario === 'late_report')
+  assert.equal(menu.observer.fullFrames, 1, 'a vanished menu requires a fresh frame')
+  assert.equal(late.observer.lateDropped, 1, 'the older report must not overwrite a newer frame')
+  assert.equal(report.summary.observer.plannerCalls, report.summary.baseline.plannerCalls)
+  assert.equal(report.summary.observer.approvalWaitMs, report.summary.baseline.approvalWaitMs)
   assert.equal(report.summary.observer.accuracyPct, 100)
   assert.equal(report.summary.observer.misoperations, 0)
   assert.equal(report.perScenario.every((s) => !s.observer.leakedSecret), true)

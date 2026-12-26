@@ -55,6 +55,18 @@
 </details>
 ```
 
+## [v0.7.0 路线图](https://github.com/Valen-Team/open-skydive/issues/78)的真机复测
+
+选择一项即可。用临时配置和虚构内容，写清实测的安装包版本或源码提交。保留失败次数，未测的项目注明原因。
+
+| 设备 | 操作 | 请记录 |
+| --- | --- | --- |
+| [Windows UIA](https://github.com/Valen-Team/open-skydive/issues/144) | 单视觉模式下开启本地控件读取和每次询问。让保存操作停在审批页，把窗口从 150% 缩放的屏幕移到 200% 的屏幕后再批准。 | 系统版本、两屏缩放、旧点击是否作废、另一个同名按钮是否被点。 |
+| [X11](https://github.com/Valen-Team/open-skydive/issues/195) | 使用包含 [#347](https://github.com/Valen-Team/open-skydive/pull/347) 的安装包。在 AT-SPI 不可用时试视觉指导，恢复后在同一进程重试本地读取。 | 包格式、桌面环境、回退提示、是否要重启、结束控制后读取进程是否退出。 |
+| [原生 Wayland](https://github.com/Valen-Team/open-skydive/issues/196) | 在 GNOME 或 KDE 上启用 AT-SPI，用 ScreenCast 分享原生 GTK 或 Qt 窗口。选择仅引导，保持指针权限关闭，最后结束分享。 | Portal 后端、面板显示和隐藏时的控件可见性、是否只读、停止分享后是否停止动作、构建是否包含 [#352](https://github.com/Valen-Team/open-skydive/pull/352)。 |
+| [真人语音](https://github.com/Valen-Team/open-skydive/issues/226) | 对麦克风重复“把配色改成日落，算了取消”和“把配色改成日落，别改了”。另测原单中的中英文打断和续写。 | 语音包、语言、成功数与总次数、前后配色、过期点击、重复输入和恢复耗时。分开记录 v0.6.5 和包含 [#356](https://github.com/Valen-Team/open-skydive/pull/356) 的构建。 |
+| [安装升级](https://github.com/Valen-Team/open-skydive/issues/224) | 复测原生 Linux 桌面从 v0.6.3 升级 deb 包。Windows 有签名版时，核对 Authenticode、签名任务和清单中的 EXE 摘要。 | 版本、包格式、快捷键和工作流是否保留、语音包与离线任务结果。[已有 Mac 报告](https://github.com/Valen-Team/open-skydive/issues/224#issuecomment-8089897878)覆盖 DMG、PKG 启动和 DMG 升级。该设备未验证 Gatekeeper 首次启动检查。 |
+
 ## 示例
 
 以下内容纯属虚构，仅演示填写方式，不是真实的测试结果：

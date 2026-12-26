@@ -98,6 +98,7 @@ function normalizeLanguage(language) {
   if (language === false || language == null) return 'zh'
   const raw = String(language).toLowerCase()
   if (raw.startsWith('es')) return 'es'
+  if (raw.startsWith('pt')) return 'pt'
   if (raw.startsWith('en')) return 'en'
   return 'zh'
 }
@@ -118,6 +119,21 @@ function menuLabels(language) {
       openAtLogin: 'Iniciar en silencio al encender',
       listenOnReveal: 'Escuchar automáticamente al mostrar',
       quit: 'Salir de Open Skydive',
+      tooltip: 'Open Skydive',
+    }
+  }
+  if (lang === 'pt') {
+    return {
+      show: 'Mostrar painel de controle',
+      hide: 'Ocultar na bandeja',
+      startVoice: 'Começar a ouvir',
+      stopVoice: 'Parar de ouvir',
+      emergencyStop: 'Parada de emergência',
+      startupOptions: 'Opções de inicialização e bandeja',
+      keepInTray: 'Manter na bandeja ao fechar',
+      openAtLogin: 'Iniciar em silêncio com o sistema',
+      listenOnReveal: 'Começar a ouvir ao mostrar',
+      quit: 'Sair do Open Skydive',
       tooltip: 'Open Skydive',
     }
   }

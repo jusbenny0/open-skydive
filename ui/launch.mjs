@@ -153,7 +153,7 @@ export function preferredMoveTakeover() {
 export function formatDisplayOption(display, index, isEn = en) {
   const base = display.primary
     ? isEn
-      ? 'Primary display'
+      ? pick('Primary display', 'Primary display')
       : '主屏幕'
     : display.label || pick(`Display ${index + 1}`, `显示器 ${index + 1}`, `Pantalla ${index + 1}`)
   const pos = []
@@ -195,7 +195,7 @@ export function displayShortName(displays, displayId, isEn = en) {
       ? list.findIndex((d) => d && String(d.id) === String(displayId))
       : list.findIndex((d) => d?.primary)
   const found = idx >= 0 ? list[idx] : null
-  if (!found || found.primary) return lang === 'es' ? 'Pantalla principal' : isEn ? 'Primary screen' : '主屏幕'
+  if (!found || found.primary) return isEn ? pick('Primary screen', 'Primary screen', 'Pantalla principal') : '主屏幕'
   return found.label || pick(`Display ${idx + 1}`, `副屏 ${idx}`, `Pantalla ${idx + 1}`)
 }
 
@@ -1519,18 +1519,15 @@ export function createLaunch({ call, connected, settings, practice, micDevice, g
     $('launchRegionRow').hidden = !canGuide || compact || missingDisplay
     const screenName = displayShortName(displays, selectedDisplayId)
     const launchArea = launchRegion
-      ? en
-        ? `the selected area on ${screenName}`
-        : `${screenName}所选区域`
-      : en
-        ? `the ${selectedDisplayId != null && displays.find((d) => String(d.id) === String(selectedDisplayId))?.primary === false ? screenName : 'main screen'}`
-        : `整个${screenName}`
+      ? pick(`the selected area on ${screenName}`, `${screenName}所选区域`)
+      : pick(
+          `the ${selectedDisplayId != null && displays.find((d) => String(d.id) === String(selectedDisplayId))?.primary === false ? screenName : 'main screen'}`,
+          `整个${screenName}`,
+        )
     $('launchFullScreen').hidden = !launchRegion
     $('launchRegionLabel').textContent = launchRegion
       ? `${launchRegion.width} × ${launchRegion.height}`
-      : en
-        ? `Full ${screenName}`
-        : `整个${screenName}`
+      : pick(`Full ${screenName}`, `整个${screenName}`)
     $('launchGuideRow').hidden = !canGuide
     const wayland = caps.linuxSession?.wayland
     const guideRequired = wayland && !caps.linuxSession.emergencyStop && !caps.linuxSession.canRequestStop

@@ -175,25 +175,31 @@ export function parseEspeakVoices(stdout) {
 }
 
 export function detectTextLanguage(text, fallback = 'en') {
+  const portuguese = String(fallback || '').toLowerCase().startsWith('pt')
   if (typeof text === 'string') {
     if (/\p{Script=Han}/u.test(text)) return 'zh'
+    if (portuguese) return 'pt'
     if (/[áéíóúüñ¿¡]/iu.test(text)) return 'es'
     if (/[A-Za-z]/.test(text)) return String(fallback || 'en').toLowerCase().startsWith('es') ? 'es' : 'en'
   }
   const fb = String(fallback || 'en').toLowerCase()
-  return fb.startsWith('zh') ? 'zh' : fb.startsWith('es') ? 'es' : 'en'
+  return fb.startsWith('zh') ? 'zh' : fb.startsWith('es') ? 'es' : portuguese ? 'pt' : 'en'
 }
 
 export function pickOfflineVoice(voices, lang, platform = process.platform) {
   if (!Array.isArray(voices) || !voices.length) return null
   const raw = String(lang || 'en').toLowerCase()
-  const target = raw.startsWith('zh') ? 'zh' : raw.startsWith('es') ? 'es' : 'en'
+  const target = ['zh', 'es', 'pt'].find((code) => raw.startsWith(code)) ?? 'en'
   const matchesLang = voices.filter((v) => v.lang === target && !v.novelty)
   if (target === 'es') {
     for (const pref of ['es-419', 'es-ar', 'es-mx', 'es-us', 'es-es']) {
       const hit = matchesLang.find((v) => v.locale?.toLowerCase() === pref)
       if (hit) return hit
     }
+  }
+  if (target === 'pt') {
+    const hit = matchesLang.find((v) => v.locale?.toLowerCase().replace('_', '-') === 'pt-br')
+    if (hit) return hit
   }
   if (platform === 'darwin') {
     const preferred = target === 'zh' ? MAC_PREFERRED_ZH : MAC_PREFERRED_EN
@@ -351,6 +357,14 @@ export function summarizeStateForSpeech(state, { lang = 'zh' } = {}) {
   const code = String(lang || 'zh').toLowerCase()
   const en = code.startsWith('en')
   const es = code.startsWith('es')
+  if (code.startsWith('pt')) {
+    if (state.phase === 'review') {
+      if (state.messageReview) return 'Confirme antes de enviar a mensagem.'
+      return state.taskReview ? 'Confirme a digitação.' : 'Confirme a ação.'
+    }
+    if (state.phase === 'done') return 'Concluído.'
+    return state.phase === 'error' ? 'A tarefa foi interrompida. Tente de novo.' : ''
+  }
   if (state.phase === 'review') {
     if (state.messageReview)
       return es ? 'Confirma antes de enviar el mensaje.' : en ? 'Please review before sending.' : '请确认发送消息'
@@ -561,7 +575,7 @@ export class LocalTts {
 
   setLanguage(lang) {
     const code = String(lang || 'zh').toLowerCase()
-    this.language = code.startsWith('en') ? 'en' : code.startsWith('es') ? 'es' : 'zh'
+    this.language = ['en', 'es', 'pt'].find((prefix) => code.startsWith(prefix)) ?? 'zh'
   }
 
   isGatingMic() {

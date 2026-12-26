@@ -34,6 +34,7 @@ try {
     [standalone, 'en', 1120, 820],
     [standalone, 'zh', 390, 844],
     [standalone, 'en', 390, 844],
+    [standalone, 'pt-BR', 390, 844],
   ]
   async function checkWorkflowForms() {
     for (const [fixture, key] of [
@@ -176,7 +177,8 @@ try {
     await $('#prompt').fill('wait 1200; use forest')
     await $('#prompt').press('Enter')
     await wait('running')
-    await page.mouse.move(width * 0.42, 250)
+    const scene = await $('#scene').boundingBox()
+    await page.mouse.move(width * 0.42, scene.y + 20)
     await wait('paused')
     await $('#runSummary').click()
     assert.equal(await $('#workflow .stepHistory strong[data-outcome="uncertain"]').count(), 1)
@@ -209,18 +211,23 @@ try {
     await $('#prompt').press('Enter')
     await wait('error')
     assert.equal(await $('.poster').getAttribute('data-theme'), 'forest')
-    const cycle = lang.startsWith('zh')
-      ? ['en', 'es-419', 'zh-CN']
-      : lang.startsWith('es')
-        ? ['zh-CN', 'en', 'es-419']
-        : ['es-419', 'zh-CN', 'en']
-    for (const nextLang of cycle) {
-      await $('#language').click()
+    const locales = ['en', 'es-419', 'pt-BR', 'zh-CN']
+    const picker = $('#language')
+    assert.deepEqual(await picker.locator('option').allTextContents(), ['English', 'Español', 'Português', '中文'])
+    const current = lang.slice(0, 2)
+    assert.equal(await picker.inputValue(), current)
+    const first = current === 'pt' ? 'en' : 'pt-BR'
+    const targets = [first, ...locales.filter(l => l !== first && !l.startsWith(current)), locales.find(l => l.startsWith(current))]
+    for (const nextLang of targets) {
+      if (nextLang === first) await picker.press(first[0])
+      else await picker.selectOption(nextLang.slice(0, 2))
       await page.waitForFunction(
         (l) => document.documentElement.lang === l && document.body.dataset.ready === 'yes',
         nextLang,
         { timeout: 5000 },
       )
+      assert.equal(await picker.inputValue(), nextLang.slice(0, 2))
+      assert.equal(await page.evaluate(() => localStorage.getItem('language')), nextLang.slice(0, 2))
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
     }
     console.log(lang, width, url === standalone ? 'standalone' : 'dev server', 'OK')

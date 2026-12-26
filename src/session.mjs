@@ -42,6 +42,7 @@ import { changeIntent, explain, localReply, progressOf, questionKind, requestCla
 import { Activity, TaskBudget } from './activity.mjs'
 import { createTaskProgress, planStableBatch } from './task-progress.mjs'
 import { browserAddress, quickPlan, withdrawnAddress } from './fast.mjs'
+import { formatFollowUpRevision, validateFollowUpDecision } from './follow-up.mjs'
 import { normalizeBackgroundSearchRequest, parseBackgroundSearchRequest } from './background-browser.mjs'
 import { planLocal, withdrawnCommand as withdrawn } from './local.mjs'
 
@@ -903,6 +904,7 @@ export class Session {
       countdownMs = COUNTDOWN_MS,
       revisionWaitMs = REVISION_WAIT_MS,
       answerTimeoutMs = 5000,
+      classifyFollowUpTimeoutMs = 3000,
       roundsPerCheckpoint = ROUNDS_PER_CHECKPOINT,
       maxRounds = MAX_ROUNDS,
       stepsPerCheckpoint = STEPS_PER_CHECKPOINT,
@@ -914,6 +916,7 @@ export class Session {
     this.countdownMs = countdownMs
     this.revisionWaitMs = revisionWaitMs
     this.answerTimeoutMs = answerTimeoutMs
+    this.classifyFollowUpTimeoutMs = classifyFollowUpTimeoutMs
     this.roundsPerCheckpoint = roundsPerCheckpoint
     this.maxRounds = maxRounds
     this.stepsPerCheckpoint = stepsPerCheckpoint
@@ -1028,6 +1031,7 @@ export class Session {
 
   interrupt(reason = 'cancelled') {
     this.cancelAnswer()
+    this.cancelClassify()
     this.numberRequest?.abort()
     this.numberRequest = null
     if (this.task) {
@@ -1218,6 +1222,7 @@ export class Session {
       return
     }
     this.cancelAnswer()
+    this.cancelClassify()
     this.task.pausedDuring = undefined
     this.task.voiceBargeIn = false
     if (this.task.awaitingRevision) return this.stop('修改未完成，请重新下令')
@@ -1594,6 +1599,41 @@ export class Session {
   }
 
   #answer = null
+  #classify = null
+
+  cancelClassify() {
+    this.#classify?.abort()
+    this.#classify = null
+  }
+
+  async #classifyPausedFollowUp(task, text, options) {
+    this.cancelAnswer()
+    const paused = this.state
+    const controller = (this.#classify = new AbortController())
+    const timeout = setTimeout(() => controller.abort(), this.classifyFollowUpTimeoutMs)
+    let decision
+    try {
+      const raw = await untilAbort(
+        this.host.classifyFollowUp({
+          runningTaskTitle: paused.runningTaskTitle,
+          revisions: task.revisions?.slice() ?? [],
+          utterance: text,
+        }, controller.signal),
+        controller.signal,
+      )
+      if (!controller.signal.aborted) decision = validateFollowUpDecision(raw)
+    } catch {
+      // A timeout, rejection or invalid decision leaves the manual pause intact.
+    } finally {
+      clearTimeout(timeout)
+    }
+    if (this.#classify !== controller) return
+    this.#classify = null
+    if (this.task !== task || this.state !== paused || this.state.phase !== 'paused') return
+    if (!decision || decision.choice === 'wait') return this.#answerPaused('clarify', text)
+    if (decision.choice === 'interrupt') return this.stop()
+    return this.#submit(text, options, decision)
+  }
 
   cancelAnswer() {
     this.#answer?.abort()
@@ -1606,6 +1646,7 @@ export class Session {
     if (!task || this.state.phase !== 'paused') return
     task.voiceBargeIn = false
     this.cancelAnswer()
+    this.cancelClassify()
     // A question is not the missing half of a correction. Retire its timeout
     // as well so a slow explanation cannot silently lose the paused task.
     if (task.awaitingRevision && (kind !== 'clarify' || /[?？]$/.test(text))) {
@@ -1662,7 +1703,13 @@ export class Session {
     return this.resume()
   }
 
-  submit(text, { voice = false, voiceActivity, flow, route, live, budget, displayGoal, historyLabel } = {}) {
+  submit(text, options = {}) {
+    this.cancelClassify()
+    return this.#submit(text, options)
+  }
+
+  #submit(text, options, decision) {
+    const { voice = false, voiceActivity, flow, route, live, budget, displayGoal, historyLabel } = options
     text = text.trim()
     const paused = !live && this.task && this.state.phase === 'paused'
     if (!text || text.length > 2500)
@@ -1706,7 +1753,7 @@ export class Session {
         !/(?:\b(?:choose|select|pick)\b|选择|选中)/i.test(prev.goal) && goalCorrection(text) === undefined)
       return this.#answerPaused('clarify', text)
     const draft = paused && /^(?:(?:leave|keep) (?:it|this) as a draft|(?:只|先)?(?:存为|保留为|保存为|留作)草稿)[。.!！]?$/i.test(text)
-    const correction = guideRevision ?? (
+    let correction = guideRevision ?? (
       !live && this.config.reviseGoal
         ? (goalCorrection(text) ?? (draft || (!paused && route === 'revise') || awaitingRevision ? text : undefined))
         : undefined
@@ -1718,11 +1765,18 @@ export class Session {
       Boolean(prev?.voiceBargeIn) &&
       !prev?.awaitingRevision
     if (paused && correction === undefined) {
-      // Only an explicit replacement — or the Single-Brain voice turn that
-      // itself just paused the running task to listen — may abandon a paused goal.
-      // Quoted controls and conversational fragments remain inert.
       if (replacement) text = replacement[1]
-      else if (!voiceReplace) return this.#answerPaused('clarify', text)
+      // A switch uses the user's exact words. Classifier text may only revise a task.
+      else if (!voiceReplace && decision?.choice !== 'switch') {
+        if (decision) {
+          if (!this.state.canRevise || !this.config.reviseGoal || !canReviseTask(prev))
+            return this.#answerPaused('clarify', text)
+          correction = formatFollowUpRevision(prev.goal, decision.choice, text, decision.mergedText)
+          if (!correction || (!decision.mergedText && correction === text)) return this.#answerPaused('clarify', text)
+        } else if (!prev.walkthrough && prev.goal && typeof this.host.classifyFollowUp === 'function') {
+          return this.#classifyPausedFollowUp(prev, text, options)
+        } else return this.#answerPaused('clarify', text)
+      }
     }
     if (paused || (!live && prev && this.state.phase === 'review')) {
       // Preserve constraints such as "日期范围别动" on an explicit
@@ -1738,6 +1792,7 @@ export class Session {
     const bgRequest = !live && parseBackgroundSearchRequest(bgGoal, {
       allowLoopbackHttp: Boolean(this.config.backgroundBrowserAllowLoopback),
     })
+    if (decision && correction && bgRequest) return this.#answerPaused('clarify', text)
     let goal = text
     let revisions
     if (correction !== undefined && !bgRequest) {

@@ -197,9 +197,7 @@ export function createDesktopTrial({
     $('trialFullScreen').hidden = !trialRegion
     $('trialRegionLabel').textContent = trialRegion
       ? `${trialRegion.width} × ${trialRegion.height}`
-      : en
-        ? `Full ${screenName}`
-        : `整个${screenName}`
+      : pick(`Full ${screenName}`, `整个${screenName}`)
 
     const effectiveDesktop = !ending && !tearingDown && Boolean(cfg.desktop)
     const badge = $('trialModeBadge')

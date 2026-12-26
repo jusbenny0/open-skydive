@@ -479,6 +479,16 @@ test('offline #333 alignment replay reports raw hits, rescues, false corrections
   assert.equal(report.snap_bbox.effectiveHits, 8)
   assert.equal(report.snap_bbox.falseCorrections, 1)
 
+  // Count redirection of an already correct click separately from a missed rescue.
+  for (const mode of ['snap_point', 'snap_bbox']) {
+    const cases = report[mode].cases
+    const redirected = cases.filter(c => c.plannedIsHit && c.outcome === 'false_correction')
+    assert.deepEqual(redirected.map(c => c.id), ['unlabeled-isolated-bad-decision-false-correction'])
+    for (const id of ['duplicate-save-buttons-rejected', 'adjacent-dense-controls-blocked']) {
+      assert.equal(cases.find(c => c.id === id).outcome, 'rejected', mode + ' ' + id)
+    }
+  }
+
   // Direct evaluateClickAlignment contract check: alignment ALWAYS sets requiresPreview + requiresReReview + revokesPriorApproval
   const sample = fixtures[0]
   const res = evaluateClickAlignment({

@@ -233,6 +233,42 @@ test('replays Linux private-display agenda & quotes fixtures (#342) and runLinux
   assert.equal(lostRes.category, 'session-terminated')
 })
 
+test('practice action limits never split a field or bundle Save with the last fill', async () => {
+  for (const actionLimit of [0, -1, 1.5, 8, '3', null]) {
+    assert.equal(validateIsolatedWorkflowRequest({ workflow: 'agenda', actionLimit }).code, 'invalid_action_limit')
+  }
+  const linux = createIsolatedWorkflowRunner(null, { platform: 'linux', privateDisplayRunner: () => assert.fail() })
+  await assert.rejects(linux.run({ workflow: 'agenda', actionLimit: 3 }), /does not support action limits/)
+  for (const [workflow, actionLimit, reviews, saves] of [
+    ['agenda', 2, 1, 0],
+    ['agenda', 3, 2, 0],
+    ['agenda', 4, 3, 1],
+    ['quotes', 6, 3, 0],
+    ['quotes', 7, 4, 1],
+  ]) {
+    const mock = createMockAppInterface(workflow)
+    const runner = createIsolatedWorkflowRunner(null, { appInterface: mock.appInterface })
+    const seen = []
+    const result = await runner.run({ workflow, actionLimit }, {
+      requestApproval(proposal) {
+        assert.equal(mock.stats().submits, 0)
+        assert.equal(proposal.required, true)
+        assert.equal(proposal.countdownAllowed, false)
+        seen.push(proposal)
+        return { accept: true, id: proposal.id }
+      },
+    })
+    assert.equal(result.outcome, saves ? 'verified' : 'stopped')
+    if (!saves) assert.equal(result.reason, 'action-limit')
+    assert.equal(seen.length, reviews)
+    assert.equal(seen.at(-1).isSave, saves === 1)
+    assert.equal(new Set(seen.map(p => p.id)).size, reviews)
+    assert.equal(mock.stats().submits, saves)
+    assert.equal(result.effect.saveEvents, saves)
+    assert.equal(mock.stats().closed, true)
+  }
+})
+
 test('Windows app-interface backend enforces approval reuse, Save=1, Stop=0, stale approval rejection, lost-after-save=unknown, and all 4 disruption classes', async () => {
   // 1. Normal quotes workflow -> Save === 1, verified, closed.
   const normalMock = createMockAppInterface('quotes')
@@ -390,6 +426,11 @@ test('real Electron temporary login-free windows verify agenda & quotes, Save=1,
     assert.equal(results.agendaFocus.winBlurDelta, 0)
     assert.equal(results.agendaFocus.areaBlurDelta, 0)
     assert.equal(results.agendaFocus.leakedWindows, 0)
+    assert.equal(results.agendaLimited.reason, 'action-limit')
+    assert.equal(results.agendaLimited.approvedCount, 2)
+    assert.equal(results.agendaLimited.effect.saveEvents, 0)
+    assert.equal(results.agendaLimited.telemetry.destroyed, true)
+    assert.equal(results.agendaRestart.approvedCount, 3)
     assert.equal(results.agendaRestart.outcome, 'verified')
     assert.equal(results.agendaRestart.effect.saveEvents, 1)
 

@@ -45,4 +45,21 @@
 
 若自定义决策服务是通用对话模型的单 token logprob 读数（而不是专门训练的决策模型），含多步日期、时区、单位换算、累计阈值的选择题不能只靠一次前向读字母：在 JevBench public（231 题）的 temporal_numeric 组上，1-token 读数 15 题只答对 6 题，9 道错题的 top 概率为 0.756–0.948（全部 ≥0.75，提高阈值拦不住）。按题干关键词识别出这类题，先跑一步开思考（`reasoning_effort=high`）的分步计算，再把结论带给字母读数，同一组 15 题答对 14 题（中位 10.8 s/题，其余题仍为单阶段约 0.4 s）。整卷 231 题：204/231（easy 48/48、original 69/72、hard 87/111）；参照 Qwen3.8-27B INT4 在 v1-decisions-vllm logit 后端（同样关闭思考）为 199/231（easy 1.000、original 0.931、hard 0.730）。
 
+## 本地单机双脑：一个推理引擎，两个上下文槽
+
+同一张本地显卡上同时跑慢脑（规划模型）和快脑（决策模型）时，两者可以共用一个推理引擎，各用各的上下文槽：慢脑请求走 `/v1/chat/completions`，快脑请求走 `SKYDIVE_DUAL_DECIDER=decisions` 指向的 `/v1/decisions` 适配器，适配器再把选择题/定位框转成同一引擎上的单 token 读数（本地实测 0.1.73 引擎 + 下列补丁，20 GB 显存的一张卡）。
+
+- **慢脑（planner）**：`CHAT_BASE_URL` 指向引擎的 `/v1/chat/completions`，落 32K 槽；思考由引擎配置开（profile 顶层 `"reasoning_effort": "high"`，无自带档位的请求生效）。
+- **快脑（decision model）**：`SKYDIVE_DUAL_DECIDER=decisions`、`DECISION_BASE_URL=http://127.0.0.1:8089`，适配器实现 `/v1/decisions` 的 choice/box 协议；它对同一引擎的 `/v1/chat/completions` 发 `max_tokens:1` 的字母概率读数（`chat_template_kwargs.enable_thinking=false`），落 8K 槽。适配器是本机小服务，不改 Open Skydive 源码。
+
+**槽位补丁来自哪**：引擎启动参数 `--batch 2 --slot-contexts 8192,32768` 由 Strata 的 PR [Niko1221/Strata#11599](https://github.com/Niko1221/Strata/pull/11599) 提供（基于 0.1.94 main 64056e7d，`generate.cpp` / `verify.cpp` / 控制层 `serve/server.py`）；控制层 `pick_slot` 按 `prompt + max_new ≤ ctx − 8` 选最小可容纳的空闲槽，超槽回 `ERR BGEN` 后走已有换槽重试。没有这个补丁时 `--batch N` 用同一个 `--max_context` 给所有槽定长：1-token 决策请求会占一个任务大小的会话，两路并发只能排队。
+
+**验证 planner 忙时决策仍能完成**：
+
+1. 起服后看引擎日志出现 `--batch 2: slot contexts 8192 32768`。
+2. 发一个耗时的 planner 请求（例如 6 KB 控件快照 + 要求写 8 步以上计划、max_tokens 2000），在它返回之前反复向 `DECISION_BASE_URL/v1/decisions` 发语音三问（`addressed_to_agent` / `intent_complete` / `speech_route` 同一个请求）。应能看到它们在约 1.4 s 内返回，同时 planner 请求还在跑。
+3. 本机实测：planner 在飞的 48.8 s 内连续 35 个 decisions 请求全部成功（p50 1396 ms、p95 1455 ms）；但同一张卡上连续打满决策槽会拖慢 planner（同一 planner 请求单独跑 14.0 s）。
+
+本机延迟/超时统计与讨论见 [#351](https://github.com/Valen-Team/open-skydive/issues/351)。
+
 [40 次逐条结果](benchmarks/dual-decision.json) · [测试复现](testing.md#voice-control-of-a-separate-chromium-browser) · [配置示例](../.env.example)

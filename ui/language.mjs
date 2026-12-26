@@ -1,13 +1,35 @@
+import { ptBR } from './pt-br.mjs'
+
 const requested =
   (typeof location !== 'undefined' ? new URLSearchParams(location.search).get('lang') : '') ||
   (typeof localStorage !== 'undefined' ? localStorage.getItem('language') : '') ||
   globalThis.navigator?.language ||
   'en'
 const normalized = String(requested || '').toLowerCase()
-export const lang = normalized.startsWith('zh') ? 'zh' : normalized.startsWith('es') ? 'es' : 'en'
+export const lang = ['zh', 'es', 'pt'].find((code) => normalized.startsWith(code)) ?? 'en'
 export const en = lang !== 'zh'
 export const es = lang === 'es'
-export const pick = (english, chinese, spanish = english) => (lang === 'zh' ? chinese : lang === 'es' ? spanish : english)
+export const pick = (english, chinese, spanish = english) =>
+  lang === 'zh' ? chinese : lang === 'es' ? spanish : lang === 'pt' ? portuguese(english) : english
+
+// Some copy reaches pick() already formatted, such as "Step 3" or "Display 2".
+const portuguesePatterns = Object.keys(ptBR)
+  .filter((key) => /(?<!\{)\{\w+\}(?!\})/.test(key))
+  .map((key) => {
+    const source = key
+      .replace(/[.*+?^$()|[\]\\]/g, '\\$&')
+      .replace(/\{(\w+)\}/g, (_, name) => (name === 'n' ? '(?<n>\\d+)' : `(?<${name}>.*?)`))
+    return [new RegExp('^' + source + '$', 's'), ptBR[key]]
+  })
+
+function portuguese(english) {
+  if (Object.hasOwn(ptBR, english)) return ptBR[english]
+  for (const [pattern, translation] of portuguesePatterns) {
+    const values = pattern.exec(english)?.groups
+    if (values) return translation.replace(/\{(\w+)\}/g, (_, name) => values[name])
+  }
+  return english
+}
 
 const translations = {
   '后台检索超时，已停止。': 'Background search timed out.',
@@ -1264,6 +1286,8 @@ const translations = {
   "打开日历草稿预览": "Open calendar draft preview",
   "macOS 后台辅助操作": "macOS background accessibility",
   "诊断后台能力": "Diagnose capabilities",
+  "隔离练习": "Isolated practice",
+  "动作上限": "Action limit",
   "隔离后台工作流": "Isolated background workflows",
   "议程示例": "Agenda demo",
   "报价示例": "Quotes demo",
@@ -2368,6 +2392,8 @@ const spanishTranslations = {
   "Open calendar draft preview": "Abrir vista previa de calendario",
   "macOS background accessibility": "Accesibilidad en segundo plano (macOS)",
   "Diagnose capabilities": "Diagnosticar capacidades",
+  "Isolated practice": "Práctica aislada",
+  "Action limit": "Límite de acciones",
   "Isolated background workflows": "Flujos aislados en segundo plano",
   "Agenda demo": "Demo de agenda",
   "Quotes demo": "Demo de cotizaciones",
@@ -2531,6 +2557,13 @@ export function t(text) {
     const english = Object.hasOwn(translations, text) ? translations[text] : text
     return translateSpanish(text, english)
   }
+  const english = translateEnglish(text)
+  if (lang !== 'pt') return english
+  // Unknown text can come from a model, so only copy we translated is matched against patterns.
+  return english === text ? (Object.hasOwn(ptBR, text) ? ptBR[text] : text) : portuguese(english)
+}
+
+function translateEnglish(text) {
   if (Object.hasOwn(translations, text)) return translations[text]
   const deepseek = /^DeepSeek 请求失败 \(HTTP (\d+)\)/.exec(text)
   if (deepseek)
@@ -2586,12 +2619,12 @@ export function t(text) {
   }
   return text.replace(
     /^(点击|双击|右击|移动|标注|绘制|拖动|按下|输入|画箭头|等待|滚动|向上向左滚动|向上向右滚动|向下向左滚动|向下向右滚动|向上滚动|向下滚动|向左滚动|向右滚动)(?= |$)/,
-    (v) => verbs[v],
+    (v) => (lang === 'pt' ? portuguese(verbs[v]) : verbs[v]),
   )
 }
 
 export function localize() {
-  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang === 'es' ? 'es-419' : 'en'
+  document.documentElement.lang = { zh: 'zh-CN', es: 'es-419', pt: 'pt-BR' }[lang] ?? 'en'
   if (lang !== 'zh') {
     const it = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
     while (it.nextNode()) {
@@ -2605,9 +2638,11 @@ export function localize() {
     }
   }
   const language = document.getElementById('language')
-  const next = lang === 'en' ? 'es' : lang === 'es' ? 'zh' : 'en'
-  language.textContent = next === 'es' ? 'ES' : next === 'zh' ? '中文' : 'EN'
-  language.onclick = () => {
+  language.ariaLabel = { zh: '语言', en: 'Language', es: 'Idioma', pt: 'Idioma' }[lang]
+  language.value = lang
+  language.onchange = () => {
+    const next = language.value
+    if (next === lang || !['en', 'es', 'pt', 'zh'].includes(next)) return
     localStorage.setItem('language', next)
     if (window.sky) {
       window.sky.call('reloadLanguage')

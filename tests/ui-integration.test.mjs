@@ -389,6 +389,18 @@ test(
       // Close launch welcome to interact with main dock
       await page.locator('#launchPractice').click()
 
+      // Open the existing isolated runner from the canvas without starting a run.
+      await page.locator('#openIsolatedPractice').click()
+      const limit = page.locator('#isolatedActionLimit')
+      assert.equal(await limit.inputValue(), '3')
+      assert.ok(await limit.isVisible())
+      await limit.selectOption('4')
+      await page.locator('#startIsolatedAgenda').click()
+      assert.deepEqual(await page.evaluate(() => window.__calls
+        .filter(c => c.op === 'isolatedWorkflow' && c.data?.action === 'start').map(c => c.data)), [
+        { action: 'start', workflow: 'agenda', actionLimit: 4 },
+      ])
+
       // 1. Yield countdown (01)
       await page.evaluate(() => {
         window.__emit('yieldState', {

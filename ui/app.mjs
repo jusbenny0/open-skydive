@@ -1171,12 +1171,8 @@ function notice() {
   const screenName = displayShortName(caps.displays, selectedDisplayId)
   const area = desktop
     ? region
-      ? en
-        ? `the selection on ${screenName}`
-        : `${screenName}所选区域`
-      : en
-        ? `Full ${screenName}`
-        : `整个${screenName}`
+      ? pick(`the selection on ${screenName}`, `${screenName}所选区域`)
+      : pick(`Full ${screenName}`, `整个${screenName}`)
     : t('练习画布')
   const liveOnly = mode === 'qwen-live'
   if (liveOnly && !desktop) $('apply').disabled = true
@@ -5493,15 +5489,16 @@ function refreshIsolatedWorkflow(data) {
   const box = $('isolatedWorkflowBox')
   const note = $('isolatedWorkflowNote')
   if (!box || !note) return
+  $('openIsolatedPractice').hidden = !native || !data?.supported
   if (!native || !data?.supported) {
     box.hidden = true
     return
   }
   box.hidden = false
   note.textContent = pick(
-    'Runs in an isolated background session and reports both outcome and focus isolation.',
-    '在隔离后台会话中运行，并分别记录目标效果与前台焦点隔离证据。',
-    'Se ejecuta en una sesión aislada en segundo plano e informa resultado y aislamiento del foco.',
+    'Only sample pages are isolated. A fill costs two actions. Save needs separate approval at action 4 for the agenda or 7 for quotes.',
+    '仅隔离示例页面。填一栏计两次动作。议程第 4 次、报价第 7 次为保存，需单独确认。',
+    'Solo se aíslan las páginas de ejemplo. Cada campo cuesta dos acciones. Guardar requiere aprobación en la acción 4 de agenda o 7 de cotizaciones.',
   )
 }
 
@@ -6313,16 +6310,12 @@ function initIntegratedWidgets() {
       }
     }
   }
-  if ($('startIsolatedAgenda')) {
-    $('startIsolatedAgenda').onclick = () => {
+  $('openIsolatedPractice').onclick = () => openSettingsAt('extensions', $('isolatedActionLimit'))
+  for (const [id, workflow] of [['startIsolatedAgenda', 'agenda'], ['startIsolatedQuotes', 'quotes']]) {
+    $(id).onclick = () => {
+      const actionLimit = Number($('isolatedActionLimit').value)
       closeSettings()
-      if (native) call('isolatedWorkflow', { action: 'start', workflow: 'agenda' }).catch(report)
-    }
-  }
-  if ($('startIsolatedQuotes')) {
-    $('startIsolatedQuotes').onclick = () => {
-      closeSettings()
-      if (native) call('isolatedWorkflow', { action: 'start', workflow: 'quotes' }).catch(report)
+      if (native) call('isolatedWorkflow', { action: 'start', workflow, actionLimit }).catch(report)
     }
   }
 

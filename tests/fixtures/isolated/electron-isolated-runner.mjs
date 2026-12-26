@@ -64,12 +64,14 @@ async function runAll() {
   }
 
   // 2. Agenda restart: clean profile check (no residual localStorage from run 1).
-  results.agendaRestart = await runner.run({ workflow: 'agenda' }, { requestApproval: approveAll })
+  results.agendaLimited = await runner.run({ workflow: 'agenda', actionLimit: 3 }, { requestApproval: approveAll })
+  await runner.whenIdle()
+  results.agendaRestart = await runner.run({ workflow: 'agenda', actionLimit: 4 }, { requestApproval: approveAll })
   await runner.whenIdle()
 
   // 3. Quotes normal: 1 save event, Cedar $387 PO-142, foreground untouched.
   const blurBeforeQuotes = fgBlurCount
-  results.quotesNormal = await runner.run({ workflow: 'quotes' }, { requestApproval: approveAll })
+  results.quotesNormal = await runner.run({ workflow: 'quotes', actionLimit: 7 }, { requestApproval: approveAll })
   await runner.whenIdle()
   results.quotesFocus = {
     winBlurDelta: fgBlurCount - blurBeforeQuotes,

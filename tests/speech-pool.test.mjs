@@ -359,3 +359,39 @@ test('real worker warmup on missing local model fails cleanly and allows fallbac
     pool.close()
   }
 })
+
+test('shutdown waits for warming and already-closing workers without starting another recognizer', async () => {
+  const { pool, workers } = fixture()
+  pool.warm({ path: 'old' })
+  pool.close()
+  pool.warm({ path: 'new' })
+  assert.equal(pool.state, 'warming')
+  const finished = pool.shutdown()
+  let done = false
+  finished.then(() => { done = true })
+  assert.equal(pool.warm({ path: 'late' }), false)
+  assert.equal(pool.start({ path: 'late' }), false)
+  assert.equal(workers.length, 2)
+  for (const worker of workers) {
+    worker.flush()
+    assert.equal(worker.terminated, true)
+  }
+  workers[1].emit('exit', 0)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(done, false)
+  workers[0].emit('exit', 0)
+  await finished
+  assert.equal(done, true)
+  assert.equal(pool.shutdown(), null)
+})
+
+test('shutdown after an earlier close still waits for the pending worker exit', async () => {
+  const { pool, workers } = fixture()
+  pool.warm({ path: 'model' })
+  pool.close()
+  const pending = pool.shutdown()
+  assert.ok(pending instanceof Promise)
+  workers[0].emit('exit', 0)
+  await pending
+  assert.equal(pool.shutdown(), null)
+})

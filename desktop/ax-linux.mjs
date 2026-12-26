@@ -808,7 +808,9 @@ export function createLinuxAxReader(
     const maxNameChars = request.maxNameChars ?? DEFAULT_MAX_NAME_CHARS
     const budget = makeBudget(startedAt, budgetMs)
     const panelRects = panelRectsFrom(request)
-    const baseMasks = masksFrom(request, panelRects)
+    // Wayland reports control positions relative to their window, so they cannot
+    // be compared with the panel's screen position. Results are read-only there.
+    const baseMasks = wayland ? [] : masksFrom(request, panelRects)
 
     budget.apply()
     const found = allowActiveDiscovery

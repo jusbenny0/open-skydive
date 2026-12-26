@@ -611,6 +611,8 @@ for (const source of ['PTT', 'Whisper']) {
       ['Click Send, actually, no'],
       ['Click Send, actually'],
       ['Click Sunset, correction,', 'Nope.'],
+      ['把配色改成日落，别改了'],
+      ['把配色换成日落', '还是不换了'],
       ['点击日落，不对，不用了'],
       ['Click Sunset, actually open Settings'],
     ]) {

@@ -33,15 +33,10 @@ try {
   const errors = []
   win.on('pageerror', (e) => errors.push(e.message))
   await openPractice(win)
-  const nextLang = { 'zh-CN': 'en', en: 'es-419', 'es-419': 'zh-CN' }
   const other = async (lang) => {
-    for (let i = 0; i < 3; i++) {
-      const current = await win.locator('html').getAttribute('lang')
-      if (current === lang) break
-      const expected = nextLang[current]
-      assert.ok(expected, 'Unexpected language: ' + current)
-      await $('language').click({ noWaitAfter: true })
-      await win.waitForSelector('html[lang="' + expected + '"] body[data-ready=yes]')
+    if ((await win.locator('html').getAttribute('lang')) !== lang) {
+      await $('language').selectOption(lang.slice(0, 2))
+      await win.waitForSelector('html[lang="' + lang + '"] body[data-ready=yes]')
       await openPractice(win)
     }
     assert.equal(await win.locator('html').getAttribute('lang'), lang)

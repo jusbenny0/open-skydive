@@ -22,6 +22,8 @@ export class SpeechPool {
     } = {},
   ) {
     this.WorkerType = WorkerType
+    this.workerExits = new Set()
+    this.shuttingDown = false
     this.stopIdleMs = stopIdleMs
     this.warmIdleMs = warmIdleMs
     this.duplicateFinalMs = duplicateFinalMs
@@ -69,7 +71,14 @@ export class SpeechPool {
       workerData: { path, speed, pack, language, hotwords: this.hotwords, active: this.active },
     }))
     worker.on('error', (error) => this.fail(worker, error))
-    worker.on('exit', (code) => this.fail(worker, Error('Speech worker exited: ' + code)))
+    // A superseded worker can still be inside the native recognizer constructor.
+    const exit = Promise.withResolvers()
+    this.workerExits.add(exit.promise)
+    worker.on('exit', (code) => {
+      this.workerExits.delete(exit.promise)
+      exit.resolve()
+      this.fail(worker, Error('Speech worker exited: ' + code))
+    })
     worker.on('message', (data) => {
       if (worker !== this.worker) return
       if (data?.warmed) {
@@ -153,6 +162,7 @@ export class SpeechPool {
     onWarm,
     onError,
   } = {}) {
+    if (this.shuttingDown) return false
     if (this.run) {
       if (this.#sameWorkerConfig({ path, speed, pack, hotwords }) && this.warmed) onWarm?.()
       return false
@@ -196,6 +206,7 @@ export class SpeechPool {
     suppressDuplicateFinals = true,
     lookahead = false,
   }) {
+    if (this.shuttingDown) return false
     if (this.worker && !this.#sameWorkerConfig({ path, speed, pack, hotwords })) this.close()
     else this.stop()
     clearTimeout(this.timer)
@@ -341,6 +352,12 @@ export class SpeechPool {
     this.close()
     for (const waiter of waiters) waiter.onError?.(error)
     run?.onError?.(error)
+  }
+
+  shutdown() {
+    this.shuttingDown = true
+    this.close()
+    return this.workerExits.size ? Promise.all(this.workerExits) : null
   }
 
   close() {
