@@ -349,9 +349,8 @@ function extractDurationMinutes(text) {
   if ((m = /(\d+(?:\.\d+)?)\s*(?:-|\s)?(?:hour|hours|hr|hrs)\b/i.exec(text))) {
     return Math.round(Number(m[1]) * 60)
   }
-  // 分 also ends a clock time (3点15分, 3时15分, 3:15分), which is not a duration
-  if ((m = /(\d+(?:\.\d+)?)\s*分钟|(?<![\d点:：]|(?<!小)时)(\d+(?:\.\d+)?)\s*分/.exec(text))) {
-    return Math.round(Number(m[1] ?? m[2]))
+  if ((m = /(\d+(?:\.\d+)?)\s*(?:分钟|分)/.exec(text))) {
+    return Math.round(Number(m[1]))
   }
   if ((m = /(\d+(?:\.\d+)?)\s*(?:个)?小时/.exec(text))) {
     return Math.round(Number(m[1]) * 60)
